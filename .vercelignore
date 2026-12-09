@@ -1,0 +1,7 @@
+README.md
+supabase.sql
+supabase/
+Microsoft/
+.env
+.env.*
+node_modules/
