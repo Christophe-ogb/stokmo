@@ -411,9 +411,9 @@ insert into public.subscription_plans (
   code, name, monthly_price_fcfa, max_shops, max_employees_per_shop, features
 )
 values
-  ('solo', 'Solo', 0, null, null, '["Caisse, ventes et reçus", "Stock et alertes", "Achats, fournisseurs et clôture de caisse", "Boutiques et employés illimités"]'::jsonb),
-  ('croissance', 'Croissance', 0, null, null, '["Toutes les fonctionnalités", "Boutiques et employés illimités", "Catalogue et caisse séparés", "Vue consolidée du patron"]'::jsonb),
-  ('reseau', 'Réseau', 0, null, null, '["Toutes les fonctionnalités", "Boutiques et employés illimités", "Suivi de l’équipe par boutique"]'::jsonb)
+  ('solo', 'Solo', 5000, 1, 2, '["1 boutique maximum", "Jusqu’à 2 codes employés par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb),
+  ('croissance', 'Croissance', 10000, 5, null, '["Jusqu’à 5 boutiques", "Codes employés illimités par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb),
+  ('reseau', 'Réseau', 20000, 10, null, '["Jusqu’à 10 boutiques", "Codes employés illimités par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb)
 on conflict (code) do update
   set name = excluded.name,
       monthly_price_fcfa = excluded.monthly_price_fcfa,
@@ -457,16 +457,52 @@ create table if not exists public.payments (
   owner_id uuid not null references auth.users(id) on delete cascade,
   plan text not null check (plan in ('solo', 'croissance', 'reseau')),
   amount_xof bigint not null check (amount_xof > 0),
+  currency text not null default 'XOF' check (currency = 'XOF'),
+  provider text not null default 'geniuspay',
+  provider_checkout_session_id text,
+  checkout_url text,
   provider_tx_id text unique,
+  provider_status text,
+  manual_review_required boolean not null default false,
   status text not null default 'pending'
-    check (status in ('pending', 'paid', 'failed', 'expired')),
+    check (status in ('pending', 'paid', 'failed', 'expired', 'cancelled')),
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   paid_at timestamptz,
   failed_at timestamptz
 );
 
 alter table public.payments
   add column if not exists failed_at timestamptz;
+alter table public.payments
+  add column if not exists currency text not null default 'XOF';
+alter table public.payments
+  add column if not exists provider text;
+alter table public.payments
+  add column if not exists provider_checkout_session_id text;
+alter table public.payments
+  add column if not exists checkout_url text;
+alter table public.payments
+  add column if not exists provider_status text;
+alter table public.payments
+  add column if not exists manual_review_required boolean not null default false;
+alter table public.payments
+  add column if not exists updated_at timestamptz not null default now();
+
+update public.payments set provider = 'legacy' where provider is null;
+alter table public.payments alter column provider set default 'geniuspay';
+alter table public.payments alter column provider set not null;
+
+alter table public.payments
+  drop constraint if exists payments_status_check;
+alter table public.payments
+  add constraint payments_status_check
+  check (status in ('pending', 'paid', 'failed', 'expired', 'cancelled'));
+
+alter table public.payments
+  drop constraint if exists payments_currency_check;
+alter table public.payments
+  add constraint payments_currency_check check (currency = 'XOF');
 
 update public.payments
 set failed_at = created_at
@@ -477,11 +513,59 @@ revoke all on public.payments from public, anon, authenticated, service_role;
 
 create index if not exists payments_owner_created_at_idx
   on public.payments (owner_id, created_at desc);
+create unique index if not exists payments_geniuspay_checkout_session_id_idx
+  on public.payments (provider_checkout_session_id)
+  where provider_checkout_session_id is not null;
 
-drop function if exists public.begin_fedapay_payment(uuid, text, bigint);
-drop function if exists public.fulfill_fedapay_payment(text, bigint, text);
-drop function if exists public.close_fedapay_payment(uuid, text);
-drop function if exists public.reopen_fedapay_payment(uuid);
+update public.payments
+set status = 'expired',
+    provider_status = coalesce(provider_status, 'LEGACY_PENDING'),
+    failed_at = coalesce(failed_at, now()),
+    updated_at = now()
+where provider = 'legacy' and status = 'pending';
+
+create unique index if not exists payments_one_pending_geniuspay_per_owner_idx
+  on public.payments (owner_id)
+  where provider = 'geniuspay' and status = 'pending';
+
+create table if not exists public.geniuspay_payment_reviews (
+  id uuid primary key default gen_random_uuid(),
+  payment_id uuid not null references public.payments(id) on delete cascade unique,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  provider_transaction_id text not null unique,
+  event_key text not null unique,
+  amount_xof bigint not null check (amount_xof > 0),
+  review_status text not null default 'open' check (review_status in ('open', 'resolved')),
+  resolution text check (resolution in ('activated', 'refunded')),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+alter table public.geniuspay_payment_reviews enable row level security;
+revoke all on public.geniuspay_payment_reviews from public, anon, authenticated, service_role;
+update public.payments payment_row
+set manual_review_required = true
+where exists (
+  select 1
+  from public.geniuspay_payment_reviews review_row
+  where review_row.payment_id = payment_row.id
+    and review_row.review_status = 'open'
+);
+
+create table if not exists public.geniuspay_webhook_events (
+  event_key text primary key,
+  event_name text not null,
+  transaction_id text not null,
+  received_at timestamptz not null default now(),
+  payment_id uuid references public.payments(id) on delete cascade
+);
+alter table public.geniuspay_webhook_events
+  drop constraint if exists geniuspay_webhook_events_payment_id_fkey;
+alter table public.geniuspay_webhook_events
+  add constraint geniuspay_webhook_events_payment_id_fkey
+  foreign key (payment_id) references public.payments(id) on delete cascade;
+alter table public.geniuspay_webhook_events enable row level security;
+revoke all on public.geniuspay_webhook_events from public, anon, authenticated, service_role;
+
 do $$
 begin
   if to_regclass('public.shop_subscriptions') is not null then
@@ -562,21 +646,50 @@ where not exists (
 on conflict (owner_id) do nothing;
 
 update public.subscription_plans
-set monthly_price_fcfa = 0,
-    max_shops = null,
-    max_employees_per_shop = null,
+set monthly_price_fcfa = case code
+      when 'solo' then 5000
+      when 'croissance' then 10000
+      when 'reseau' then 20000
+      else monthly_price_fcfa
+    end,
+    max_shops = case code
+      when 'solo' then 1
+      when 'croissance' then 5
+      when 'reseau' then 10
+      else max_shops
+    end,
+    max_employees_per_shop = case code
+      when 'solo' then 2
+      when 'croissance' then null
+      when 'reseau' then null
+      else max_employees_per_shop
+    end,
     features = case code
-      when 'solo' then '["Caisse, ventes et reçus", "Stock et alertes", "Achats, fournisseurs et clôture de caisse", "Boutiques et employés illimités"]'::jsonb
-      when 'croissance' then '["Toutes les fonctionnalités", "Boutiques et employés illimités", "Catalogue et caisse séparés", "Vue consolidée du patron"]'::jsonb
-      when 'reseau' then '["Toutes les fonctionnalités", "Boutiques et employés illimités", "Suivi de l’équipe par boutique"]'::jsonb
+      when 'solo' then '["1 boutique maximum", "Jusqu’à 2 codes employés par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb
+      when 'croissance' then '["Jusqu’à 5 boutiques", "Codes employés illimités par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb
+      when 'reseau' then '["Jusqu’à 10 boutiques", "Codes employés illimités par boutique", "Toutes les fonctionnalités Stokmo"]'::jsonb
       else features
-    end;
+    end,
+    active = true;
 
-update public.owner_subscriptions
-set status = 'active',
-    trial_started_at = null,
-    trial_ends_at = null,
-    current_period_ends_at = null;
+with first_owner_shop as (
+  select owner_id, min(created_at) as first_shop_at
+  from public.shops
+  group by owner_id
+)
+update public.owner_subscriptions subscriptions
+set trial_started_at = first_owner_shop.first_shop_at,
+    trial_ends_at = first_owner_shop.first_shop_at + interval '30 days',
+    status = case
+      when first_owner_shop.first_shop_at + interval '30 days' > now() then 'trialing'
+      else 'expired'
+    end,
+    current_period_ends_at = null
+from first_owner_shop
+where subscriptions.owner_id = first_owner_shop.owner_id
+  and subscriptions.status in ('active', 'expired')
+  and subscriptions.trial_started_at is null
+  and subscriptions.current_period_ends_at is null;
 
 create or replace function public.can_read_sale(p_sale_id uuid)
 returns boolean
@@ -740,12 +853,548 @@ drop policy if exists "owner_subscriptions_read_owner" on public.owner_subscript
 create policy "owner_subscriptions_read_owner" on public.owner_subscriptions
   for select to authenticated using (owner_id = auth.uid());
 drop policy if exists "payments_read_owner" on public.payments;
+create policy "payments_read_owner" on public.payments
+  for select to authenticated using (owner_id = auth.uid() and provider in ('saspay', 'geniuspay'));
 
 drop function if exists public.get_owner_subscription();
+create or replace function public.owner_subscription_is_current(p_owner_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.owner_subscriptions subscriptions
+    where subscriptions.owner_id = p_owner_id
+      and (
+        (subscriptions.status = 'trialing' and subscriptions.trial_ends_at > now())
+        or (subscriptions.status = 'active' and subscriptions.current_period_ends_at > now())
+      )
+  );
+$$;
+
+create or replace function public.enforce_current_owner_subscription()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_new jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
+  v_old jsonb := case when tg_op = 'INSERT' then '{}'::jsonb else to_jsonb(old) end;
+  v_shop_id uuid;
+  v_owner_id uuid;
+begin
+  if tg_table_name = 'shops' then
+    v_owner_id := coalesce(nullif(v_new ->> 'owner_id', '')::uuid, nullif(v_old ->> 'owner_id', '')::uuid);
+  else
+    v_shop_id := coalesce(nullif(v_new ->> 'shop_id', '')::uuid, nullif(v_old ->> 'shop_id', '')::uuid);
+    select shops.owner_id into v_owner_id
+    from public.shops
+    where shops.id = v_shop_id;
+  end if;
+
+  if v_owner_id is not null and not public.owner_subscription_is_current(v_owner_id) then
+    raise exception 'Votre période d’essai ou votre abonnement est terminé. Votre espace est en lecture seule. Choisissez une formule pour rétablir les modifications.';
+  end if;
+
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$$;
+
+do $$
+declare
+  v_table text;
+begin
+  foreach v_table in array array[
+    'shops', 'products', 'product_costs', 'customers', 'suppliers',
+    'purchase_orders', 'purchase_items', 'shop_receipt_counters', 'sales',
+    'sale_items', 'sale_item_costs', 'cash_registers',
+    'cash_register_sync_state', 'shop_employee_credentials', 'shop_imports'
+  ]
+  loop
+    if to_regclass(format('public.%I', v_table)) is not null then
+      execute format('drop trigger if exists require_current_subscription on public.%I', v_table);
+      execute format(
+        'create trigger require_current_subscription before insert or update or delete on public.%I for each row execute function public.enforce_current_owner_subscription()',
+        v_table
+      );
+    end if;
+  end loop;
+end;
+$$;
+
+drop function if exists public.begin_geniuspay_payment(uuid, text);
+create or replace function public.geniuspay_payment_exists(p_payment_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.payments
+    where id = p_payment_id and provider = 'geniuspay'
+  );
+$$;
+
+create function public.begin_geniuspay_payment(p_owner_id uuid, p_plan_code text)
+returns table (
+  payment_id uuid,
+  amount_xof bigint,
+  currency text,
+  status text,
+  checkout_url text,
+  plan_code text,
+  checkout_needed boolean
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner_id uuid := p_owner_id;
+  v_plan public.subscription_plans%rowtype;
+  v_payment public.payments%rowtype;
+  v_period_end timestamptz;
+begin
+  if v_owner_id is null then
+    raise exception 'Le compte patron est invalide.';
+  end if;
+  if p_plan_code not in ('solo', 'croissance', 'reseau') then
+    raise exception 'La formule sélectionnée n’est pas valide.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('stokmo-owner:' || v_owner_id::text, 0));
+  select * into v_plan
+  from public.subscription_plans
+  where code = p_plan_code and active;
+  if not found then
+    raise exception 'Cette formule n’est pas disponible.';
+  end if;
+  if exists (
+    select 1
+    from public.geniuspay_payment_reviews reviews
+    where reviews.owner_id = v_owner_id
+      and reviews.review_status = 'open'
+  ) then
+    raise exception 'STOKMO_PAYMENT_REVIEW_REQUIRED: Un paiement doit être vérifié avant de lancer un nouvel achat.';
+  end if;
+
+  update public.payments as payment_row
+  set status = 'cancelled',
+      provider_status = 'NOT_CONFIRMED_15_MIN',
+      failed_at = now(),
+      updated_at = now()
+  where payment_row.owner_id = v_owner_id
+    and payment_row.provider = 'geniuspay'
+    and payment_row.status = 'pending'
+    and payment_row.created_at <= now() - interval '15 minutes';
+
+  select case
+           when subscriptions.status = 'trialing' then subscriptions.trial_ends_at
+           when subscriptions.status = 'active' then subscriptions.current_period_ends_at
+         end
+    into v_period_end
+  from public.owner_subscriptions subscriptions
+  where subscriptions.owner_id = v_owner_id
+    and (
+      (subscriptions.status = 'trialing' and subscriptions.trial_ends_at > now())
+      or (subscriptions.status = 'active' and subscriptions.current_period_ends_at > now())
+    )
+  for update;
+
+  if v_period_end > now() + interval '7 days' then
+    raise exception 'STOKMO_RENEWAL_TOO_EARLY: Le renouvellement sera disponible dans les 7 derniers jours de votre période.';
+  end if;
+
+  select * into v_payment
+  from public.payments as payment_row
+  where payment_row.owner_id = v_owner_id
+    and payment_row.provider = 'geniuspay'
+    and payment_row.status = 'pending'
+  for update of payment_row;
+  if found then
+    if v_payment.plan <> p_plan_code then
+      raise exception 'Un paiement est déjà en cours. Reprenez-le ou attendez sa confirmation avant de choisir une autre formule.';
+    end if;
+    return query select v_payment.id, v_payment.amount_xof, v_payment.currency,
+                        v_payment.status, v_payment.checkout_url, v_payment.plan,
+                        v_payment.checkout_url is null;
+    return;
+  end if;
+
+  insert into public.payments (owner_id, plan, amount_xof, currency, provider)
+  values (v_owner_id, v_plan.code, v_plan.monthly_price_fcfa, 'XOF', 'geniuspay')
+  returning * into v_payment;
+
+  return query select v_payment.id, v_payment.amount_xof, v_payment.currency,
+                      v_payment.status, v_payment.checkout_url, v_payment.plan, true;
+end;
+$$;
+
+create or replace function public.set_geniuspay_checkout_session(
+  p_payment_id uuid,
+  p_session_id text,
+  p_checkout_url text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.payments%rowtype;
+begin
+  if p_session_id is null or length(trim(p_session_id)) not between 1 and 200
+     or p_checkout_url is null or p_checkout_url !~ '^https://[^[:space:]]+$' then
+    raise exception 'La réponse de paiement GeniusPay est invalide.';
+  end if;
+  select * into v_payment
+  from public.payments
+  where id = p_payment_id and provider = 'geniuspay'
+  for update;
+  if not found or v_payment.status not in ('pending', 'paid') then
+    raise exception 'Ce paiement n’est plus en attente.';
+  end if;
+  if v_payment.status = 'paid' and v_payment.provider_tx_id is distinct from p_session_id then
+    raise exception 'La transaction GeniusPay ne correspond pas au paiement confirmé.';
+  end if;
+  if v_payment.created_at <= now() - interval '15 minutes' then
+    update public.payments
+    set status = 'cancelled',
+        provider_status = 'NOT_CONFIRMED_15_MIN',
+        failed_at = now(),
+        updated_at = now()
+    where id = p_payment_id;
+    return false;
+  end if;
+  if v_payment.provider_checkout_session_id is not null then
+    if v_payment.provider_checkout_session_id <> p_session_id or v_payment.checkout_url <> p_checkout_url then
+      raise exception 'Une session de paiement existe déjà pour cette demande.';
+    end if;
+    return true;
+  end if;
+  update public.payments
+  set provider_checkout_session_id = p_session_id,
+      checkout_url = p_checkout_url,
+      updated_at = now()
+  where id = p_payment_id;
+  return true;
+end;
+$$;
+
+create or replace function public.fail_geniuspay_checkout(
+  p_payment_id uuid,
+  p_provider_status text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  update public.payments
+  set status = 'failed',
+      provider_status = left(coalesce(p_provider_status, 'CHECKOUT_REJECTED'), 100),
+      failed_at = now(),
+      updated_at = now()
+  where id = p_payment_id and provider = 'geniuspay' and status = 'pending';
+end;
+$$;
+
+create or replace function public.expire_owner_pending_geniuspay_payments()
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner_id uuid := auth.uid();
+begin
+  if v_owner_id is null or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
+    raise exception 'Connectez-vous avec un compte gérant pour actualiser vos paiements.';
+  end if;
+
+  update public.payments
+  set status = 'cancelled',
+      provider_status = 'NOT_CONFIRMED_15_MIN',
+      failed_at = now(),
+      updated_at = now()
+  where owner_id = v_owner_id
+    and provider = 'geniuspay'
+    and status = 'pending'
+    and created_at <= now() - interval '15 minutes';
+end;
+$$;
+
+create or replace function public.process_geniuspay_webhook(
+  p_payment_id uuid,
+  p_event_key text,
+  p_event_name text,
+  p_transaction_id text,
+  p_amount_xof bigint,
+  p_currency text,
+  p_provider_status text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.payments%rowtype;
+begin
+  if p_payment_id is null
+     or p_event_key is null or length(p_event_key) not between 1 and 250
+     or p_transaction_id is null or length(p_transaction_id) not between 1 and 200
+     or p_event_name is null
+     or p_event_name not in ('transaction.completed', 'transaction.failed', 'transaction.cancelled')
+     or p_currency is distinct from 'XOF' or p_amount_xof is null or p_amount_xof <= 0 then
+    raise exception 'Les informations de paiement GeniusPay sont invalides.';
+  end if;
+
+  select * into v_payment
+  from public.payments
+  where id = p_payment_id and provider = 'geniuspay'
+  for update;
+  if not found then
+    raise exception 'Aucun paiement Stokmo ne correspond à cette transaction GeniusPay.';
+  end if;
+  if v_payment.amount_xof <> p_amount_xof or v_payment.currency <> p_currency then
+    raise exception 'Le montant ou la devise de la transaction GeniusPay ne correspond pas au paiement attendu.';
+  end if;
+  if v_payment.provider_checkout_session_id is not null
+     and v_payment.provider_checkout_session_id <> p_transaction_id then
+    raise exception 'La transaction GeniusPay ne correspond pas à la session enregistrée.';
+  end if;
+  if v_payment.plan not in ('solo', 'croissance', 'reseau')
+     or v_payment.amount_xof <> (
+       case v_payment.plan
+         when 'solo' then 5000
+         when 'croissance' then 10000
+         when 'reseau' then 20000
+       end
+     ) then
+    raise exception 'Le montant enregistré ne correspond pas au tarif de la formule Stokmo.';
+  end if;
+  if p_event_name = 'transaction.completed'
+     and exists (
+       select 1
+       from public.payments other_payment
+       where other_payment.provider_tx_id = p_transaction_id
+         and other_payment.id <> v_payment.id
+     ) then
+    raise exception 'La transaction GeniusPay est déjà associée à un autre paiement.';
+  end if;
+  if p_event_name = 'transaction.completed'
+     and v_payment.provider_tx_id is not null
+     and v_payment.provider_tx_id <> p_transaction_id then
+    raise exception 'Le paiement est déjà associé à une autre transaction GeniusPay.';
+  end if;
+
+  insert into public.geniuspay_webhook_events (
+    event_key, event_name, transaction_id, payment_id
+  )
+  values (p_event_key, p_event_name, p_transaction_id, v_payment.id)
+  on conflict (event_key) do nothing;
+  if not found then
+    return false;
+  end if;
+
+  if v_payment.status = 'paid' then
+    return false;
+  end if;
+
+  if v_payment.created_at <= now() - interval '15 minutes' then
+    update public.payments
+    set status = 'cancelled',
+        provider_tx_id = case when p_event_name = 'transaction.completed' then p_transaction_id else provider_tx_id end,
+        provider_status = case
+          when p_event_name = 'transaction.completed' then 'LATE_VERIFIED_SUCCESS_REVIEW'
+          else 'NOT_CONFIRMED_15_MIN'
+        end,
+        manual_review_required = case
+          when p_event_name = 'transaction.completed' then true
+          else manual_review_required
+        end,
+        failed_at = coalesce(failed_at, now()),
+        updated_at = now()
+    where id = v_payment.id;
+    if p_event_name = 'transaction.completed' then
+      insert into public.geniuspay_payment_reviews (
+        payment_id, owner_id, provider_transaction_id, event_key, amount_xof
+      )
+      values (
+        v_payment.id, v_payment.owner_id, p_transaction_id, p_event_key, p_amount_xof
+      )
+      on conflict (payment_id) do nothing;
+    end if;
+    return false;
+  end if;
+
+  if p_event_name = 'transaction.completed' then
+    if v_payment.status not in ('pending', 'failed', 'cancelled') then
+      return false;
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('stokmo-owner:' || v_payment.owner_id::text, 0));
+
+    update public.payments
+    set status = 'paid',
+        provider_tx_id = p_transaction_id,
+        provider_status = left(coalesce(p_provider_status, 'SUCCESS'), 100),
+        paid_at = now(),
+        failed_at = null,
+        updated_at = now()
+    where id = v_payment.id;
+
+    update public.owner_subscriptions subscriptions
+    set plan_id = plans.id,
+        status = 'active',
+        started_at = now(),
+        trial_started_at = null,
+        trial_ends_at = null,
+        current_period_ends_at = greatest(
+          coalesce(subscriptions.current_period_ends_at, subscriptions.trial_ends_at, now()),
+          now()
+        ) + interval '30 days'
+    from public.subscription_plans plans
+    where subscriptions.owner_id = v_payment.owner_id
+      and plans.code = v_payment.plan;
+
+    if not found then
+      insert into public.owner_subscriptions (
+        owner_id, plan_id, status, started_at, current_period_ends_at
+      )
+      select v_payment.owner_id, plans.id, 'active', now(), now() + interval '30 days'
+      from public.subscription_plans plans
+      where plans.code = v_payment.plan and plans.active
+      on conflict (owner_id) do nothing;
+      if not found then
+        raise exception 'La souscription du compte n’a pas pu être activée.';
+      end if;
+    end if;
+  else
+    if v_payment.status <> 'pending' then
+      return false;
+    end if;
+    update public.payments
+    set status = case when p_event_name = 'transaction.cancelled' then 'cancelled' else 'failed' end,
+        provider_status = left(coalesce(p_provider_status, p_event_name), 100),
+        failed_at = now(),
+        updated_at = now()
+    where id = v_payment.id;
+  end if;
+  return true;
+end;
+$$;
+
+create or replace function public.resolve_late_geniuspay_payment(
+  p_payment_id uuid,
+  p_resolution text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_payment public.payments%rowtype;
+  v_review public.geniuspay_payment_reviews%rowtype;
+begin
+  if p_payment_id is null or p_resolution is null or p_resolution not in ('activated', 'refunded') then
+    raise exception 'La résolution du paiement est invalide.';
+  end if;
+
+  select * into v_payment
+  from public.payments
+  where id = p_payment_id
+    and provider = 'geniuspay'
+    and status = 'cancelled'
+    and provider_status = 'LATE_VERIFIED_SUCCESS_REVIEW'
+  for update;
+  if not found then
+    raise exception 'Aucun paiement tardif à vérifier ne correspond à cette demande.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('stokmo-owner:' || v_payment.owner_id::text, 0));
+  select * into v_review
+  from public.geniuspay_payment_reviews
+  where payment_id = p_payment_id and review_status = 'open'
+  for update;
+  if not found then
+    raise exception 'La vérification de ce paiement est déjà terminée.';
+  end if;
+  if v_review.provider_transaction_id is distinct from v_payment.provider_tx_id
+     or v_review.amount_xof <> v_payment.amount_xof then
+    raise exception 'Les informations du paiement à vérifier ne correspondent plus.';
+  end if;
+
+  if p_resolution = 'activated' then
+    update public.payments
+    set status = 'paid',
+        provider_status = 'LATE_VERIFIED_SUCCESS_ACTIVATED',
+        manual_review_required = false,
+        paid_at = now(),
+        failed_at = null,
+        updated_at = now()
+    where id = p_payment_id;
+
+    update public.owner_subscriptions subscriptions
+    set plan_id = plans.id,
+        status = 'active',
+        started_at = now(),
+        trial_started_at = null,
+        trial_ends_at = null,
+        current_period_ends_at = greatest(
+          coalesce(subscriptions.current_period_ends_at, subscriptions.trial_ends_at, now()),
+          now()
+        ) + interval '30 days'
+    from public.subscription_plans plans
+    where subscriptions.owner_id = v_payment.owner_id
+      and plans.code = v_payment.plan;
+
+    if not found then
+      insert into public.owner_subscriptions (
+        owner_id, plan_id, status, started_at, current_period_ends_at
+      )
+      select v_payment.owner_id, plans.id, 'active', now(), now() + interval '30 days'
+      from public.subscription_plans plans
+      where plans.code = v_payment.plan and plans.active
+      on conflict (owner_id) do nothing;
+      if not found then
+        raise exception 'La souscription du compte n’a pas pu être activée.';
+      end if;
+    end if;
+  else
+    update public.payments
+    set provider_status = 'LATE_VERIFIED_SUCCESS_REFUNDED',
+        manual_review_required = false,
+        updated_at = now()
+    where id = p_payment_id;
+  end if;
+
+  update public.geniuspay_payment_reviews
+  set review_status = 'resolved',
+      resolution = p_resolution,
+      reviewed_at = now()
+  where id = v_review.id;
+end;
+$$;
+
 create or replace function public.get_owner_subscription()
 returns table (
   plan_code text,
-  plan_name text
+  plan_name text,
+  monthly_price_xof bigint,
+  status text,
+  trial_started_at timestamptz,
+  trial_ends_at timestamptz,
+  current_period_ends_at timestamptz,
+  days_remaining integer
 )
 language plpgsql
 security definer
@@ -759,7 +1408,22 @@ begin
   end if;
 
   return query
-  select plans.code, plans.name
+  select plans.code,
+         plans.name,
+         plans.monthly_price_fcfa,
+         case
+           when subscriptions.status = 'trialing' and (subscriptions.trial_ends_at is null or subscriptions.trial_ends_at <= now()) then 'expired'
+           when subscriptions.status = 'active' and (subscriptions.current_period_ends_at is null or subscriptions.current_period_ends_at <= now()) then 'expired'
+           else subscriptions.status
+         end,
+         subscriptions.trial_started_at,
+         subscriptions.trial_ends_at,
+         subscriptions.current_period_ends_at,
+         case
+           when subscriptions.status = 'trialing' then greatest(0, coalesce(ceil(extract(epoch from (subscriptions.trial_ends_at - now())) / 86400)::integer, 0))
+           when subscriptions.status = 'active' then greatest(0, coalesce(ceil(extract(epoch from (subscriptions.current_period_ends_at - now())) / 86400)::integer, 0))
+           else 0
+         end
   from public.owner_subscriptions subscriptions
   join public.subscription_plans plans on plans.id = subscriptions.plan_id
   where subscriptions.owner_id = v_user_id;
@@ -786,6 +1450,9 @@ declare
   v_user_id uuid := auth.uid();
   v_shop_id uuid;
   v_plan_id uuid;
+  v_first_shop_at timestamptz;
+  v_max_shops integer;
+  v_shop_count integer;
 begin
   if v_user_id is null then
     raise exception 'Connectez-vous avant de créer une boutique.';
@@ -809,9 +1476,8 @@ begin
   select subscriptions.plan_id
     into v_plan_id
     from public.owner_subscriptions subscriptions
-    join public.subscription_plans plans on plans.id = subscriptions.plan_id
     where subscriptions.owner_id = v_user_id
-    for update of subscriptions;
+    for update;
 
   if not found then
     select id into v_plan_id
@@ -819,12 +1485,35 @@ begin
       where code = coalesce(nullif(trim(p_plan_code), ''), 'croissance')
         and active;
     if not found then
-      raise exception 'Cette formule gratuite n’est pas disponible.';
+      raise exception 'La formule sélectionnée n’est pas disponible.';
     end if;
+    select min(created_at) into v_first_shop_at
+    from public.shops
+    where owner_id = v_user_id;
     insert into public.owner_subscriptions (
-      owner_id, plan_id, status, started_at
+      owner_id, plan_id, status, started_at, trial_started_at, trial_ends_at
     )
-    values (v_user_id, v_plan_id, 'active', clock_timestamp());
+    values (
+      v_user_id,
+      v_plan_id,
+      case when v_first_shop_at is null or v_first_shop_at + interval '30 days' > now() then 'trialing' else 'expired' end,
+      coalesce(v_first_shop_at, clock_timestamp()),
+      coalesce(v_first_shop_at, clock_timestamp()),
+      coalesce(v_first_shop_at, clock_timestamp()) + interval '30 days'
+    );
+  elsif not public.owner_subscription_is_current(v_user_id) then
+    raise exception 'STOKMO_SUBSCRIPTION_EXPIRED: Votre abonnement est terminé. Choisissez une formule pour rétablir la création de boutiques.';
+  end if;
+
+  select max_shops into v_max_shops
+  from public.subscription_plans
+  where id = v_plan_id;
+
+  select count(*) into v_shop_count
+  from public.shops
+  where owner_id = v_user_id;
+  if v_max_shops is not null and v_shop_count >= v_max_shops then
+    raise exception 'STOKMO_QUOTA_SHOPS_EXCEEDED: La formule actuelle permet au maximum % boutique(s).', v_max_shops;
   end if;
 
   insert into public.shops (owner_id, name, sector, location, phone)
@@ -866,10 +1555,18 @@ as $$
 declare
   v_username text;
   v_access_id uuid;
+  v_owner_id uuid;
+  v_max_employees integer;
+  v_employee_count integer;
 begin
   if auth.uid() is null or not public.is_shop_owner(p_shop_id) then
     raise exception 'Seul le patron peut gérer les accès de cette boutique.';
   end if;
+  select owner_id into v_owner_id from public.shops where id = p_shop_id;
+  if not found then
+    raise exception 'Cette boutique n’existe plus.';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('stokmo-owner:' || v_owner_id::text, 0));
 
   v_username := lower(trim(coalesce(p_username, '')));
   if v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' then
@@ -877,6 +1574,23 @@ begin
   end if;
   if p_password is null or char_length(p_password) < 10 or char_length(p_password) > 128 then
     raise exception 'Le mot de passe doit contenir entre 10 et 128 caractères.';
+  end if;
+
+  select plans.max_employees_per_shop into v_max_employees
+  from public.owner_subscriptions subscriptions
+  join public.subscription_plans plans on plans.id = subscriptions.plan_id
+  where subscriptions.owner_id = v_owner_id;
+  if not found then
+    raise exception 'La formule de cette boutique n’a pas pu être déterminée. Contactez l’assistance.';
+  end if;
+
+  if v_max_employees is not null then
+    select count(*) into v_employee_count
+    from public.shop_employee_credentials
+    where shop_id = p_shop_id;
+    if v_employee_count >= v_max_employees then
+      raise exception 'STOKMO_QUOTA_STAFF_EXCEEDED: La limite de % codes employés par boutique est atteinte.', v_max_employees;
+    end if;
   end if;
 
   begin
@@ -1976,13 +2690,25 @@ grant select on public.subscription_plans to service_role;
 revoke all on public.owner_subscriptions from anon, authenticated;
 grant select on public.owner_subscriptions to authenticated;
 revoke all on public.payments from anon, authenticated;
+grant select (id, plan, amount_xof, currency, provider, status, checkout_url, created_at, paid_at, manual_review_required)
+  on public.payments to authenticated;
+revoke all on public.geniuspay_webhook_events from anon, authenticated, service_role;
 
 revoke all on function public.handle_new_auth_user() from public;
 revoke all on function public.is_shop_member(uuid) from public;
 revoke all on function public.is_shop_owner(uuid) from public;
 revoke all on function public.can_read_sale(uuid) from public;
 revoke all on function public.bump_cash_register_sync_state() from public;
+revoke all on function public.owner_subscription_is_current(uuid) from public;
+revoke all on function public.enforce_current_owner_subscription() from public;
 revoke all on function public.get_owner_subscription() from public;
+revoke all on function public.begin_geniuspay_payment(uuid, text) from public, anon, authenticated;
+revoke all on function public.geniuspay_payment_exists(uuid) from public, anon, authenticated;
+revoke all on function public.set_geniuspay_checkout_session(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.fail_geniuspay_checkout(uuid, text) from public, anon, authenticated;
+revoke all on function public.expire_owner_pending_geniuspay_payments() from public, anon;
+revoke all on function public.process_geniuspay_webhook(uuid, text, text, text, bigint, text, text) from public, anon, authenticated;
+revoke all on function public.resolve_late_geniuspay_payment(uuid, text) from public, anon, authenticated;
 revoke all on function public.create_shop(text, text, text, text, text) from public;
 revoke all on function public.create_shop_employee_access(uuid, text, text) from public;
 revoke all on function public.list_shop_employee_accesses(uuid) from public;
@@ -2013,6 +2739,13 @@ grant execute on function public.is_shop_member(uuid) to authenticated;
 grant execute on function public.is_shop_owner(uuid) to authenticated;
 grant execute on function public.can_read_sale(uuid) to authenticated;
 grant execute on function public.get_owner_subscription() to authenticated;
+grant execute on function public.begin_geniuspay_payment(uuid, text) to service_role;
+grant execute on function public.geniuspay_payment_exists(uuid) to service_role;
+grant execute on function public.set_geniuspay_checkout_session(uuid, text, text) to service_role;
+grant execute on function public.fail_geniuspay_checkout(uuid, text) to service_role;
+grant execute on function public.expire_owner_pending_geniuspay_payments() to authenticated;
+grant execute on function public.process_geniuspay_webhook(uuid, text, text, text, bigint, text, text) to service_role;
+grant execute on function public.resolve_late_geniuspay_payment(uuid, text) to service_role;
 grant execute on function public.create_shop(text, text, text, text, text) to authenticated;
 grant execute on function public.create_shop_employee_access(uuid, text, text) to authenticated;
 grant execute on function public.list_shop_employee_accesses(uuid) to authenticated;
@@ -2063,5 +2796,529 @@ $$;
 -- Example after signing in through Supabase Auth:
 -- select public.create_shop('Boutique Aïcha', 'Cosmétiques & mèches', 'croissance', 'Calavi', '+229 01 23 45 67');
 -- The returned shop id is also added to shop_members as the owner.
+
+notify pgrst, 'reload schema';
+
+-- Central subscription state used by write guards and owner-facing billing reads.
+create or replace function public.get_owner_subscription_state(p_owner_id uuid)
+returns table (
+  owner_id uuid,
+  plan_code text,
+  plan_name text,
+  monthly_price_xof bigint,
+  status text,
+  is_current boolean,
+  trial_started_at timestamptz,
+  trial_ends_at timestamptz,
+  current_period_ends_at timestamptz,
+  days_remaining integer,
+  max_shops integer,
+  max_employees_per_shop integer,
+  shop_count integer
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if p_owner_id is null then
+    return;
+  end if;
+  if auth.uid() is not null
+     and auth.uid() <> p_owner_id
+     and coalesce(auth.role(), '') not in ('service_role', 'supabase_admin')
+     and not exists (
+       select 1
+       from public.shops shops
+       where shops.owner_id = p_owner_id
+         and public.is_shop_member(shops.id)
+     ) then
+    return;
+  end if;
+
+  return query
+  select subscriptions.owner_id,
+         plans.code,
+         plans.name,
+         plans.monthly_price_fcfa,
+         case
+           when subscriptions.status = 'trialing'
+             and subscriptions.trial_ends_at <= now() then 'expired'
+           when subscriptions.status = 'active'
+             and subscriptions.current_period_ends_at <= now() then 'expired'
+           else subscriptions.status
+         end,
+         (
+           (subscriptions.status = 'trialing' and subscriptions.trial_ends_at > now())
+           or (subscriptions.status = 'active' and subscriptions.current_period_ends_at > now())
+         ),
+         subscriptions.trial_started_at,
+         subscriptions.trial_ends_at,
+         subscriptions.current_period_ends_at,
+         case
+           when subscriptions.status = 'trialing'
+             then greatest(0, ceil(extract(epoch from (subscriptions.trial_ends_at - now())) / 86400)::integer)
+           when subscriptions.status = 'active'
+             then greatest(0, ceil(extract(epoch from (subscriptions.current_period_ends_at - now())) / 86400)::integer)
+           else 0
+         end,
+         case when subscriptions.status = 'trialing' then 1 else plans.max_shops end,
+         case when subscriptions.status = 'trialing' then 2 else plans.max_employees_per_shop end,
+         (select count(*)::integer from public.shops shops where shops.owner_id = subscriptions.owner_id)
+  from public.owner_subscriptions subscriptions
+  join public.subscription_plans plans on plans.id = subscriptions.plan_id
+  where subscriptions.owner_id = p_owner_id;
+end;
+$$;
+
+create or replace function public.owner_subscription_is_current(p_owner_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce((select state.is_current
+                   from public.get_owner_subscription_state(p_owner_id) state), false);
+$$;
+
+create or replace function public.shop_is_locked_by_subscription(p_shop_id uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner_id uuid;
+  v_max_shops integer;
+  v_shop_rank bigint;
+begin
+  select shops.owner_id into v_owner_id
+  from public.shops
+  where shops.id = p_shop_id;
+  if not found then return false; end if;
+
+  select state.max_shops into v_max_shops
+  from public.get_owner_subscription_state(v_owner_id) state;
+  if v_max_shops is null then return false; end if;
+
+  select ranked.shop_rank into v_shop_rank
+  from (
+    select shops.id, row_number() over (order by shops.created_at, shops.id) as shop_rank
+    from public.shops shops
+    where shops.owner_id = v_owner_id
+  ) ranked
+  where ranked.id = p_shop_id;
+
+  return coalesce(v_shop_rank > v_max_shops, false);
+end;
+$$;
+
+create or replace function public.owner_can_write_shop(p_shop_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.shops shops
+    cross join lateral public.get_owner_subscription_state(shops.owner_id) state
+    where shops.id = p_shop_id
+      and state.is_current
+      and not public.shop_is_locked_by_subscription(shops.id)
+  );
+$$;
+
+create or replace function public.enforce_current_owner_subscription()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_new jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
+  v_old jsonb := case when tg_op = 'INSERT' then '{}'::jsonb else to_jsonb(old) end;
+  v_shop_id uuid;
+  v_owner_id uuid;
+  v_state record;
+  v_employee_count integer;
+begin
+  if tg_table_name = 'shops' then
+    v_shop_id := coalesce(nullif(v_new ->> 'id', '')::uuid, nullif(v_old ->> 'id', '')::uuid);
+    v_owner_id := coalesce(nullif(v_new ->> 'owner_id', '')::uuid, nullif(v_old ->> 'owner_id', '')::uuid);
+    if tg_op = 'UPDATE' and new.owner_id is distinct from old.owner_id then
+      raise exception 'STOKMO_SHOP_OWNER_IMMUTABLE: Le propriétaire de la boutique ne peut pas être modifié.';
+    end if;
+  else
+    v_shop_id := coalesce(nullif(v_new ->> 'shop_id', '')::uuid, nullif(v_old ->> 'shop_id', '')::uuid);
+    select shops.owner_id into v_owner_id
+    from public.shops
+    where shops.id = v_shop_id;
+  end if;
+
+  if v_owner_id is null then
+    if tg_op = 'DELETE' then return old; end if;
+    return new;
+  end if;
+  select * into v_state
+  from public.get_owner_subscription_state(v_owner_id);
+  if not coalesce(v_state.is_current, false) then
+    raise exception 'STOKMO_SUBSCRIPTION_EXPIRED: Votre abonnement a expiré. Les données restent disponibles en lecture seule.';
+  end if;
+
+  if tg_table_name = 'shops' then
+    if tg_op = 'INSERT' and v_state.max_shops is not null
+       and v_state.shop_count >= v_state.max_shops then
+      raise exception 'STOKMO_QUOTA_SHOPS_EXCEEDED: La limite de boutiques de votre formule est atteinte.';
+    end if;
+    if tg_op <> 'INSERT' and public.shop_is_locked_by_subscription(v_shop_id) then
+      raise exception 'STOKMO_SHOP_LOCKED_DOWNGRADE: Cette boutique est hors quota et disponible en lecture seule.';
+    end if;
+  else
+    if public.shop_is_locked_by_subscription(v_shop_id) then
+      raise exception 'STOKMO_SHOP_LOCKED_DOWNGRADE: Cette boutique est hors quota et disponible en lecture seule.';
+    end if;
+    if tg_table_name = 'shop_employee_credentials' and tg_op = 'INSERT'
+       and v_state.max_employees_per_shop is not null then
+      select count(*) into v_employee_count
+      from public.shop_employee_credentials credentials
+      where credentials.shop_id = v_shop_id;
+      if v_employee_count >= v_state.max_employees_per_shop then
+        raise exception 'STOKMO_QUOTA_STAFF_EXCEEDED: La limite de codes employés par boutique est atteinte.';
+      end if;
+    end if;
+  end if;
+
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$$;
+
+do $$
+declare
+  v_table text;
+begin
+  foreach v_table in array array[
+    'shops', 'products', 'product_costs', 'customers', 'suppliers',
+    'purchase_orders', 'purchase_items', 'shop_receipt_counters', 'sales',
+    'sale_items', 'sale_item_costs', 'cash_registers',
+    'cash_register_sync_state', 'shop_employee_credentials', 'shop_imports'
+  ]
+  loop
+    if to_regclass(format('public.%I', v_table)) is not null then
+      execute format('drop trigger if exists require_current_subscription on public.%I', v_table);
+      execute format(
+        'create trigger require_current_subscription before insert or update or delete on public.%I for each row execute function public.enforce_current_owner_subscription()',
+        v_table
+      );
+    end if;
+  end loop;
+end;
+$$;
+
+do $$
+declare
+  v_table text;
+  v_shop_expression text;
+begin
+  foreach v_table in array array[
+    'shops', 'products', 'product_costs', 'customers', 'suppliers',
+    'purchase_orders', 'purchase_items', 'shop_receipt_counters', 'sales',
+    'sale_items', 'sale_item_costs', 'cash_registers',
+    'cash_register_sync_state', 'shop_imports'
+  ]
+  loop
+    if to_regclass(format('public.%I', v_table)) is not null then
+      v_shop_expression := case when v_table = 'shops' then 'id' else 'shop_id' end;
+      execute format('drop policy if exists subscription_write_gate_insert on public.%I', v_table);
+      execute format('drop policy if exists subscription_write_gate_update on public.%I', v_table);
+      execute format('drop policy if exists subscription_write_gate_delete on public.%I', v_table);
+      execute format(
+        'create policy subscription_write_gate_insert on public.%I as restrictive for insert to authenticated with check (public.owner_can_write_shop(%s))',
+        v_table, v_shop_expression
+      );
+      execute format(
+        'create policy subscription_write_gate_update on public.%I as restrictive for update to authenticated using (public.owner_can_write_shop(%s)) with check (public.owner_can_write_shop(%s))',
+        v_table, v_shop_expression, v_shop_expression
+      );
+      execute format(
+        'create policy subscription_write_gate_delete on public.%I as restrictive for delete to authenticated using (public.owner_can_write_shop(%s))',
+        v_table, v_shop_expression
+      );
+    end if;
+  end loop;
+end;
+$$;
+
+drop policy if exists "shops_update_owner" on public.shops;
+create policy "shops_update_owner" on public.shops
+  for update to authenticated
+  using (public.is_shop_owner(id))
+  with check (owner_id = auth.uid() and public.is_shop_owner(id));
+
+-- Billing tables are readable only by the owning account; mutations stay in trusted SQL/Edge code.
+do $$
+declare
+  v_policy record;
+begin
+  for v_policy in
+    select policyname, tablename
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in ('owner_subscriptions', 'payments', 'geniuspay_webhook_events')
+  loop
+    execute format('drop policy %I on public.%I', v_policy.policyname, v_policy.tablename);
+  end loop;
+end;
+$$;
+
+drop policy if exists owner_subscriptions_read_owner on public.owner_subscriptions;
+create policy owner_subscriptions_read_owner on public.owner_subscriptions
+  for select to authenticated using (owner_id = auth.uid());
+drop policy if exists payments_read_owner on public.payments;
+create policy payments_read_owner on public.payments
+  for select to authenticated using (owner_id = auth.uid() and provider in ('saspay', 'geniuspay'));
+
+revoke all on public.owner_subscriptions from public, anon, authenticated, service_role;
+grant select on public.owner_subscriptions to authenticated;
+revoke all on public.payments from public, anon, authenticated, service_role;
+grant select (id, plan, amount_xof, currency, provider, status, checkout_url, created_at, paid_at, manual_review_required)
+  on public.payments to authenticated;
+revoke all on public.geniuspay_webhook_events from public, anon, authenticated, service_role;
+
+drop function if exists public.get_owner_subscription();
+create function public.get_owner_subscription()
+returns table (
+  plan_code text,
+  plan_name text,
+  monthly_price_xof bigint,
+  status text,
+  trial_started_at timestamptz,
+  trial_ends_at timestamptz,
+  current_period_ends_at timestamptz,
+  days_remaining integer,
+  max_shops integer,
+  max_employees_per_shop integer,
+  shop_count integer
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+begin
+  if v_user_id is null or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
+    raise exception 'Connectez-vous avec un compte patron pour consulter la formule.';
+  end if;
+  return query
+  select state.plan_code, state.plan_name, state.monthly_price_xof, state.status,
+         state.trial_started_at, state.trial_ends_at, state.current_period_ends_at,
+         state.days_remaining, state.max_shops, state.max_employees_per_shop, state.shop_count
+  from public.get_owner_subscription_state(v_user_id) state;
+end;
+$$;
+
+create table if not exists public.subscription_notifications_sent (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  period_end timestamptz not null,
+  notification_type text not null check (notification_type in ('J_MINUS_7', 'J_MINUS_3', 'J_MINUS_1', 'EXPIRED')),
+  channel text not null check (channel in ('email', 'in_app')),
+  sent_at timestamptz,
+  claimed_until timestamptz,
+  attempt_count integer not null default 0,
+  last_error text,
+  created_at timestamptz not null default now(),
+  unique (owner_id, period_end, notification_type, channel)
+);
+
+create table if not exists public.subscription_notifications (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  period_end timestamptz not null,
+  notification_type text not null check (notification_type in ('J_MINUS_7', 'J_MINUS_3', 'J_MINUS_1', 'EXPIRED')),
+  title text not null,
+  message text not null,
+  created_at timestamptz not null default now(),
+  unique (owner_id, period_end, notification_type)
+);
+
+alter table public.subscription_notifications_sent enable row level security;
+alter table public.subscription_notifications enable row level security;
+revoke all on public.subscription_notifications_sent from public, anon, authenticated, service_role;
+revoke all on public.subscription_notifications from public, anon, authenticated, service_role;
+drop policy if exists subscription_notifications_read_owner on public.subscription_notifications;
+create policy subscription_notifications_read_owner on public.subscription_notifications
+  for select to authenticated using (owner_id = auth.uid());
+grant select on public.subscription_notifications to authenticated;
+
+create or replace function public.collect_due_subscription_reminders(p_include_email boolean default false)
+returns table (
+  owner_id uuid,
+  owner_email text,
+  owner_name text,
+  plan_name text,
+  period_end timestamptz,
+  notification_type text,
+  days_remaining integer,
+  title text,
+  message text
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_due record;
+begin
+  for v_due in
+    select subscriptions.owner_id,
+           users.email::text as owner_email,
+           coalesce(nullif(profiles.full_name, ''), 'Gérant Stokmo') as owner_name,
+           plans.name as plan_name,
+           coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) as period_end,
+           case
+             when coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) <= now() then 'EXPIRED'
+             when coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) <= now() + interval '1 day' then 'J_MINUS_1'
+             when coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) <= now() + interval '3 days' then 'J_MINUS_3'
+             else 'J_MINUS_7'
+           end as notification_type,
+           greatest(0, ceil(extract(epoch from (
+             coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) - now()
+           )) / 86400)::integer) as days_remaining
+    from public.owner_subscriptions subscriptions
+    join public.subscription_plans plans on plans.id = subscriptions.plan_id
+    join auth.users users on users.id = subscriptions.owner_id
+    left join public.profiles profiles on profiles.id = subscriptions.owner_id
+    where subscriptions.status in ('trialing', 'active')
+      and coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) <= now() + interval '7 days'
+  loop
+    insert into public.subscription_notifications_sent (
+      owner_id, period_end, notification_type, channel, sent_at
+    )
+    values (v_due.owner_id, v_due.period_end, v_due.notification_type, 'in_app', now())
+    on conflict (owner_id, period_end, notification_type, channel) do nothing;
+
+    if found then
+      insert into public.subscription_notifications (
+        owner_id, period_end, notification_type, title, message
+      )
+      values (
+        v_due.owner_id,
+        v_due.period_end,
+        v_due.notification_type,
+        case when v_due.notification_type = 'EXPIRED' then 'Abonnement expiré' else 'Échéance de formule' end,
+        case
+          when v_due.notification_type = 'EXPIRED'
+            then format('Votre abonnement a expiré le %s. Vos données restent accessibles en lecture seule.', to_char(v_due.period_end, 'DD/MM/YYYY'))
+          else format('Votre formule %s arrive à échéance le %s (%s jour(s) restant(s)).', v_due.plan_name, to_char(v_due.period_end, 'DD/MM/YYYY'), v_due.days_remaining)
+        end
+      )
+      on conflict (owner_id, period_end, notification_type) do nothing;
+    end if;
+
+    if p_include_email and coalesce(v_due.owner_email, '') <> '' then
+      insert into public.subscription_notifications_sent (
+        owner_id, period_end, notification_type, channel
+      )
+      values (v_due.owner_id, v_due.period_end, v_due.notification_type, 'email')
+      on conflict (owner_id, period_end, notification_type, channel) do nothing;
+    end if;
+  end loop;
+
+  if not p_include_email then return; end if;
+
+  return query
+  with claimable as (
+    select reminders.id
+    from public.subscription_notifications_sent reminders
+    where reminders.channel = 'email'
+      and reminders.sent_at is null
+      and (reminders.claimed_until is null or reminders.claimed_until <= now())
+    order by reminders.created_at
+    for update skip locked
+    limit 100
+  ),
+  claimed as (
+    update public.subscription_notifications_sent reminders
+    set claimed_until = now() + interval '10 minutes',
+        attempt_count = reminders.attempt_count + 1,
+        last_error = null
+    from claimable
+    where reminders.id = claimable.id
+    returning reminders.owner_id, reminders.period_end, reminders.notification_type
+  )
+  select claimed.owner_id,
+         users.email::text,
+         coalesce(nullif(profiles.full_name, ''), 'Gérant Stokmo'),
+         plans.name,
+         claimed.period_end,
+         claimed.notification_type,
+         greatest(0, ceil(extract(epoch from (claimed.period_end - now())) / 86400)::integer),
+         case when claimed.notification_type = 'EXPIRED' then 'Votre abonnement Stokmo a expiré' else 'Votre formule Stokmo arrive à échéance' end,
+         case
+           when claimed.notification_type = 'EXPIRED'
+             then format('Votre abonnement a expiré le %s. Vos données restent accessibles en lecture seule. Réactivez votre formule pour reprendre les modifications.', to_char(claimed.period_end, 'DD/MM/YYYY'))
+           else format('Votre formule %s arrive à échéance le %s (%s jour(s) restant(s)). Renouvelez-la pour éviter toute interruption.', plans.name, to_char(claimed.period_end, 'DD/MM/YYYY'), greatest(0, ceil(extract(epoch from (claimed.period_end - now())) / 86400)::integer))
+         end
+  from claimed
+  join auth.users users on users.id = claimed.owner_id
+  join public.owner_subscriptions subscriptions on subscriptions.owner_id = claimed.owner_id
+  join public.subscription_plans plans on plans.id = subscriptions.plan_id
+  left join public.profiles profiles on profiles.id = claimed.owner_id
+  where coalesce(users.email, '') <> ''
+    and coalesce(subscriptions.trial_ends_at, subscriptions.current_period_ends_at) = claimed.period_end;
+end;
+$$;
+
+create or replace function public.mark_subscription_reminder_email(
+  p_owner_id uuid,
+  p_period_end timestamptz,
+  p_notification_type text,
+  p_sent boolean,
+  p_error text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if p_notification_type not in ('J_MINUS_7', 'J_MINUS_3', 'J_MINUS_1', 'EXPIRED') then
+    raise exception 'Type de rappel invalide.';
+  end if;
+  update public.subscription_notifications_sent
+  set sent_at = case when p_sent then now() else null end,
+      claimed_until = null,
+      last_error = case when p_sent then null else left(coalesce(p_error, 'Échec de livraison'), 500) end
+  where owner_id = p_owner_id
+    and period_end = p_period_end
+    and notification_type = p_notification_type
+    and channel = 'email'
+    and sent_at is null;
+  if not found then
+    raise exception 'Aucun rappel e-mail en attente ne correspond à cette demande.';
+  end if;
+end;
+$$;
+
+-- Re-run-safe privileges: no browser or service key can write billing records directly.
+revoke all on function public.get_owner_subscription_state(uuid) from public, anon;
+revoke all on function public.shop_is_locked_by_subscription(uuid) from public, anon;
+revoke all on function public.owner_can_write_shop(uuid) from public, anon;
+revoke all on function public.collect_due_subscription_reminders(boolean) from public, anon, authenticated;
+revoke all on function public.mark_subscription_reminder_email(uuid, timestamptz, text, boolean, text) from public, anon, authenticated;
+revoke all on function public.get_owner_subscription() from public, anon;
+grant execute on function public.get_owner_subscription_state(uuid) to authenticated, service_role;
+grant execute on function public.shop_is_locked_by_subscription(uuid) to authenticated, service_role;
+grant execute on function public.owner_can_write_shop(uuid) to authenticated, service_role;
+grant execute on function public.collect_due_subscription_reminders(boolean) to service_role;
+grant execute on function public.mark_subscription_reminder_email(uuid, timestamptz, text, boolean, text) to service_role;
+grant execute on function public.get_owner_subscription() to authenticated;
 
 notify pgrst, 'reload schema';

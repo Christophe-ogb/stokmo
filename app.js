@@ -2,6 +2,26 @@
     "use strict";
     const KEY = "stokmo.data.v1";
     const TAB_STATE_KEY = "stokmo.tab-state.v1";
+    const PLAN_SELECTION_KEY = "stokmo.plan-selection.v1";
+    const PLAN_CODES = new Set(["solo","croissance","reseau"]);
+    function savedPlanSelection(email=""){
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(PLAN_SELECTION_KEY)||"null");
+        if(!saved||!PLAN_CODES.has(saved.code)||!Number.isFinite(saved.expiresAt)||saved.expiresAt<Date.now())return null;
+        const savedEmail=typeof saved.email==="string"?saved.email.toLowerCase():"";
+        const currentEmail=String(email||"").trim().toLowerCase();
+        return savedEmail&&currentEmail&&savedEmail!==currentEmail?null:saved.code;
+      }catch{return null}
+    }
+    function storePlanSelection(code,email=""){
+      if(!PLAN_CODES.has(code))return;
+      try{sessionStorage.setItem(PLAN_SELECTION_KEY,JSON.stringify({code,email:String(email||"").trim().toLowerCase(),expiresAt:Date.now()+7*24*60*60*1000}))}
+      catch{}
+    }
+    function clearPlanSelection(){
+      try{sessionStorage.removeItem(PLAN_SELECTION_KEY)}
+      catch{}
+    }
     const cloudConfig = window.STOKMO_SUPABASE_CONFIG;
     const CLOUD_TIMEOUT_MS = 9000;
     const CLOUD_WATCHDOG_MS = 8500;
@@ -21,6 +41,7 @@
       ? window.supabase.createClient(cloudConfig.url, cloudConfig.publishableKey,{global:{fetch:timedFetch}})
       : null;
     const money = n => `${Math.round(Number(n)||0).toLocaleString("fr-FR").replace(/\u202f/g," ")} FCFA`;
+    const xofMoney = n => `${Math.round(Number(n)||0).toLocaleString("fr-FR").replace(/\u202f/g," ")} XOF`;
     const dateKey = value => {const date=value instanceof Date?value:new Date(value);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`};
     const todayISO = () => dateKey(new Date());
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -44,8 +65,7 @@
         pendingCloudSales.set(shopId,pending);
         return pending;
       }catch(error){
-        console.error("Lecture de la vente en attente impossible.",error);
-        pendingSaleStorageError=`La vente en attente n’a pas pu être restaurée : ${error.message||"stockage indisponible."}`;
+        pendingSaleStorageError="La vente en attente n’a pas pu être restaurée. Réessayez après avoir actualisé la page.";
         pendingSaleStorageErrorShopId=shopId;
         return null;
       }
@@ -58,7 +78,6 @@
     function clearPendingCloudSale(shopId){
       try{sessionStorage.removeItem(pendingSaleStorageKey(shopId));pendingCloudSales.delete(shopId);pendingSaleStorageError="";pendingSaleStorageErrorShopId=""}
       catch(error){
-        console.error("Suppression de la vente en attente impossible.",error);
         pendingSaleStorageError="La vente est enregistrée, mais son marqueur de reprise n’a pas pu être supprimé. Actualisez la page avant toute nouvelle vente.";
         pendingSaleStorageErrorShopId=shopId;
       }
@@ -67,8 +86,10 @@
     let db = load();
     const restoredTabState=loadTabState();
     let screen=restoredTabState.screen==="app"&&restoredTabState.cloudShopId?"cloud":restoredTabState.screen, view=restoredTabState.view, productFilter="Tous", productQuery="", posQuery="", cart=[], currentReceipt=null, chartInstances={}, pendingCloudShopId=restoredTabState.cloudShopId;
-    let cloudUser=null, cloudShops=[], cloudActiveShop=null, cloudActiveRole="", cloudViewMode=restoredTabState.cloudViewMode, cloudLoginMode=restoredTabState.cloudLoginMode, cloudEmployeeUsername="", cloudEmployeeAccesses=[], cloudAccessLoadedForShop="", cloudAccessLoadingForShop="", cloudAccessLoadErrorForShop="", cloudCashSummary=null, cloudCashSummaryLoadedForShop="", cloudCashSummaryLoadingForShop="", cloudCashSummaryErrorForShop="", cloudCashHistory=[], cloudCashHistoryLoadedForShop="", cloudCashHistoryLoadingForShop="", cloudCashHistoryErrorForShop="", cloudShopRealtimeChannel=null, cloudRealtimePollTimer=null, cloudRealtimeRefreshTimer=null, cloudRealtimeRefreshInProgress=false, cloudRealtimeRefreshShopId="", cloudRealtimeRefreshPending=false, cashCountDraft="", cashCountDraftRegisterId="", cashActionNotice="", cashActionNoticeType="success", cashOpenPrompt=false, posReturnFormState=null, cloudReturnShopId=null, cloudCreateDraft=null, lastLocalShopId=null, cloudNotice="", cloudNoticeType="error", cloudLoading=false, cloudAction="", cloudEmail="", cloudSessionChecked=false, cloudAuthMode=restoredTabState.cloudAuthMode, cloudCanResendConfirmation=false, cloudLoadingTimer=null, cloudTimedOut=false, cloudTimeoutAction="";
+    let cloudUser=null, cloudShops=[], cloudActiveShop=null, cloudActiveRole="", cloudViewMode=restoredTabState.cloudViewMode, cloudLoginMode=restoredTabState.cloudLoginMode, cloudEmployeeUsername="", cloudEmployeeAccesses=[], cloudAccessLoadedForShop="", cloudAccessLoadingForShop="", cloudAccessLoadErrorForShop="", cloudCashSummary=null, cloudCashSummaryLoadedForShop="", cloudCashSummaryLoadingForShop="", cloudCashSummaryErrorForShop="", cloudCashHistory=[], cloudCashHistoryLoadedForShop="", cloudCashHistoryLoadingForShop="", cloudCashHistoryErrorForShop="", cloudShopRealtimeChannel=null, cloudRealtimePollTimer=null, cloudRealtimeRefreshTimer=null, cloudRealtimeRefreshInProgress=false, cloudRealtimeRefreshShopId="", cloudRealtimeRefreshPending=false, cloudSubscription=null, cloudSubscriptionPlans=[], cloudPayments=[], cloudSubscriptionNotifications=[], cloudBillingError="", cloudBillingReturn=new URLSearchParams(window.location.search).get("billing_return")==="1", cashCountDraft="", cashCountDraftRegisterId="", cashActionNotice="", cashActionNoticeType="success", cashOpenPrompt=false, posReturnFormState=null, cloudReturnShopId=null, cloudCreateDraft=null, lastLocalShopId=null, cloudNotice="", cloudNoticeType="error", cloudLoading=false, cloudAction="", cloudEmail="", cloudSessionChecked=false, cloudAuthMode=restoredTabState.cloudAuthMode, cloudCanResendConfirmation=false, cloudLoadingTimer=null, cloudTimedOut=false, cloudTimeoutAction="";
+    let landingSelectedPlanCode=savedPlanSelection()||"croissance";
     let cloudCreatedEmployeeCredential=null;
+    let cloudRecoveryMode="";
     const pendingCloudSales=new Map();
     let pendingSaleStorageError="",pendingSaleStorageErrorShopId="",checkoutInProgress=false;
     const legalDocuments={
@@ -79,14 +100,11 @@
           <p>Stokmo est une application web de gestion de caisse, de stock, de ventes, d’achats, de fournisseurs et de clôture de caisse, destinée aux commerçants et aux gérants de points de vente.</p>
           <h3>2. Compte gérant et accès employés</h3>
           <p>Le compte gérant est créé avec une adresse e-mail et un mot de passe d’au moins 8 caractères. Le gérant est responsable de la confidentialité de ses identifiants, de leur utilisation et des informations enregistrées dans son espace.</p>
-          <p>Le gérant peut créer des accès dédiés aux employés, sans limite de boutiques ni d’employés. Les employés utilisent ces accès pour les opérations autorisées dans leur boutique. Le gérant demeure responsable de la gestion des accès, des actions effectuées dans son espace et des données qu’il saisit, notamment celles de ses employés et de ses clients.</p>
-          <h3>3. Service gratuit et sans quotas</h3>
-          <p>Le service Stokmo est gratuit. Chaque compte peut créer un nombre illimité de boutiques et d’accès employés.</p>
-          <ul>
-            <li>Aucune formule ni échéance d’essai.</li>
-            <li>Aucun plafond de boutiques ou d’employés.</li>
-          </ul>
-          <p>Aucune formule n’expire et aucune limite de boutique ou d’employé n’est appliquée.</p>
+          <p>Le gérant peut créer des codes employés dans les limites de sa formule. Chaque code est rattaché à une boutique précise : l’employé travaille uniquement dans la boutique à laquelle son code est affecté. Le gérant demeure responsable de la gestion des accès, des actions effectuées dans son espace et des données qu’il saisit, notamment celles de ses employés et de ses clients.</p>
+          <h3>3. Essai, formules et abonnements</h3>
+          <p>La première boutique créée par le gérant bénéficie d’un essai gratuit de 30 jours. Cet essai ne recommence pas lors de la création d’autres boutiques. À l’issue de l’essai, l’espace passe en lecture seule jusqu’à l’activation d’une formule payante.</p>
+          <p>Les formules mensuelles sont Solo (5 000 XOF : 1 boutique et jusqu’à 2 codes employés par boutique), Croissance (10 000 XOF : jusqu’à 5 boutiques et des codes employés illimités par boutique) et Réseau (20 000 XOF : jusqu’à 10 boutiques et des codes employés illimités par boutique). Le paiement est effectué en XOF via GeniusPay. Aucune somme n’est débitée automatiquement : le gérant initie chaque paiement et choisit sa formule. La durée d’un abonnement payé est de 30 jours à compter de sa confirmation.</p>
+          <p>Le nombre de boutiques et de codes employés dépend de la formule choisie. Un abonnement actif permet de modifier les données des boutiques comprises dans les limites de cette formule.</p>
           <h3>4. Utilisation acceptable</h3>
           <p>L’utilisateur s’engage à fournir des informations exactes et à ne pas utiliser Stokmo à des fins frauduleuses, illégales ou susceptibles de compromettre la sécurité ou le fonctionnement du service.</p>
           <h3>5. Disponibilité et responsabilité</h3>
@@ -103,6 +121,7 @@
           <ul>
             <li><strong>Compte gérant :</strong> adresse e-mail et mot de passe.</li>
             <li><strong>Activité des boutiques :</strong> noms et informations des boutiques, accès employés, produits, stocks, ventes, achats, fournisseurs, clients et opérations de caisse.</li>
+            <li><strong>Abonnement :</strong> formule choisie, montant, devise, état et identifiants de transaction nécessaires à la facturation et à la prévention des doublons. GeniusPay reçoit les informations nécessaires au checkout.</li>
             <li><strong>Utilisation du service :</strong> informations nécessaires au fonctionnement du compte, à l’assistance et à la protection contre les utilisations abusives.</li>
           </ul>
           <p>Les mots de passe sont protégés et ne sont pas visibles par les autres utilisateurs. Les informations saisies dans une démonstration sans compte restent sur l’appareil utilisé et ne sont pas synchronisées avec un espace en ligne.</p>
@@ -205,17 +224,149 @@
     function cloudTimeoutBanner(){
       return cloudTimedOut?'<div class="cloud-timeout-banner" role="alert"><span>L’opération prend plus de temps que prévu. Vérifiez votre connexion, puis réessayez.</span><button class="btn btn-sm" id="cloud-timeout-retry" type="button">Réessayer</button></div>':"";
     }
+    function subscriptionPlanOption(plan,selected,groupName,disabled=false){
+      const features=Array.isArray(plan.features)?plan.features:[];
+      return `<label class="subscription-plan-option"><input type="radio" name="${groupName}" value="${escapeHtml(plan.code)}" ${selected===plan.code?"checked":""} ${disabled?"disabled":""}><span class="subscription-plan-content"><strong>${escapeHtml(plan.name)}</strong><b>${xofMoney(plan.monthly_price_fcfa)} <small>/ mois</small></b><ul>${features.map(feature=>`<li>${escapeHtml(feature)}</li>`).join("")}</ul></span></label>`;
+    }
     function userFacingMessage(message,fallback="Une erreur est survenue. Réessayez dans quelques instants."){
       const text=String(message||"");
+      if(text==="Votre mot de passe a bien été mis à jour.")return text;
+      if(text==="Impossible de charger votre espace après la mise à jour. Actualisez la page pour réessayer.")return text;
+      if(/STOKMO_SUBSCRIPTION_EXPIRED/i.test(text))return "Votre abonnement a expiré. Vos données restent consultables, mais les modifications sont suspendues. Réactivez votre formule pour reprendre.";
+      if(/STOKMO_RENEWAL_TOO_EARLY/i.test(text))return "Votre formule reste active. Le renouvellement sera disponible dans ses 7 derniers jours.";
+      if(/STOKMO_PAYMENT_REVIEW_REQUIRED/i.test(text))return "Un paiement est en cours de vérification. N’effectuez pas un autre paiement avant le retour de l’assistance Stokmo.";
+      if(/STOKMO_QUOTA_SHOPS_EXCEEDED/i.test(text))return "La limite de boutiques de votre formule est atteinte. Choisissez une formule supérieure pour continuer.";
+      if(/STOKMO_QUOTA_STAFF_EXCEEDED/i.test(text))return "La limite de codes employés de cette boutique est atteinte pour votre formule.";
+      if(/STOKMO_SHOP_LOCKED_DOWNGRADE/i.test(text))return "Cette boutique est hors quota après le changement de formule. Elle reste consultable en lecture seule.";
       if(/anonymous sign.?ins? (?:are )?disabled|anonymous_provider_disabled/i.test(text))return "L’accès employé n’est pas encore activé. Contactez le responsable de l’application.";
       if(/error sending confirmation email|confirmation email.*(?:send|delivery)|failed to send.*email/i.test(text))return "L’e-mail de confirmation n’a pas pu être envoyé. Réessayez plus tard ou contactez l’assistance Stokmo.";
       if(/invalid login credentials/i.test(text))return "Adresse e-mail ou mot de passe incorrect.";
       if(/email not confirmed/i.test(text))return "Confirmez votre adresse e-mail avant de vous connecter.";
       if(/user already registered/i.test(text))return "Un compte utilise déjà cette adresse e-mail. Connectez-vous plutôt.";
-      if(/weak password|password.*at least/i.test(text))return "Choisissez un mot de passe plus sûr d’au moins 8 caractères.";
+      if(/password.*uppercase|uppercase.*password/i.test(text))return "Le mot de passe doit contenir au moins une majuscule.";
+      if(/password.*(?:special|symbol)|(?:special|symbol).*password/i.test(text))return "Le mot de passe doit contenir au moins un caractère spécial, par exemple ! ou #.";
+      if(/weak password|password.*at least/i.test(text))return "Le mot de passe doit contenir au moins 8 caractères, une majuscule et un caractère spécial.";
       if(/too many requests|rate limit/i.test(text))return "Trop de tentatives. Patientez quelques instants, puis réessayez.";
-      if(/\b(supabase|pgrst|rpc|sql|postgres(?:ql)?|schema cache|localstorage|jwt|aborterror|networkerror|timeout|api key|permission denied|42501|42883|23505)\b|failed to fetch|load failed|signal is aborted|\baborted\b|could not find the function|function .*does not exist|column .*does not exist|violates .* constraint|duplicate key value|invalid input syntax/i.test(text))return fallback;
-      return text||fallback;
+      return fallback;
+    }
+    function pendingBillingPayment(){
+      const now=Date.now();
+      return cloudPayments.find(payment=>payment.provider==="geniuspay"&&payment.status==="pending"&&now-new Date(payment.created_at).getTime()<15*60*1000)||null;
+    }
+    function billingPaymentStatus(payment){
+      if(payment.manual_review_required)return "review";
+      if(payment.status==="pending"&&Date.now()-new Date(payment.created_at).getTime()>=15*60*1000)return "cancelled";
+      return payment.status;
+    }
+    function billingRenewalBlocked(){
+      const status=cloudSubscription?.status;
+      const days=Math.max(0,Number(cloudSubscription?.days_remaining)||0);
+      return (status==="active"||status==="trialing")&&days>7;
+    }
+    function billingRenewalMessage(){
+      const trial=cloudSubscription?.status==="trialing";
+      const end=trial?cloudSubscription?.trial_ends_at:cloudSubscription?.current_period_ends_at;
+      const label=trial?"Votre essai gratuit":"Votre formule "+subscriptionPlanName();
+      return `${label} reste valable jusqu’au ${dateLabel(end)}. Vous pourrez choisir ou renouveler une formule dans les 7 derniers jours.`;
+    }
+    function subscriptionPlanName(){
+      return cloudSubscription?.plan_name||cloudSubscriptionPlans.find(plan=>plan.code===cloudSubscription?.plan_code)?.name||"Stokmo";
+    }
+    function shopIsLockedByQuota(shop){
+      if(!shop||shop.role!=="owner"||!Number.isInteger(cloudSubscription?.max_shops))return !!shop?.isLockedByQuota;
+      const ownerShops=cloudShops.filter(item=>item.role==="owner").slice().sort((left,right)=>
+        String(left.created_at).localeCompare(String(right.created_at))||String(left.id).localeCompare(String(right.id))
+      );
+      return ownerShops.findIndex(item=>item.id===shop.id)>=cloudSubscription.max_shops;
+    }
+    function currentCloudShopReadOnly(){
+      if(!cloudActiveShop)return false;
+      const current=cloudSubscription?.status==="active"||cloudSubscription?.status==="trialing";
+      return !current||shopIsLockedByQuota(cloudActiveShop);
+    }
+    function subscriptionStatusBadge(){
+      const pending=pendingBillingPayment();
+      if(pending&&!billingRenewalBlocked())return "Paiement en cours";
+      if(cloudSubscription?.status==="trialing")return `Essai gratuit · ${Math.max(0,Number(cloudSubscription.days_remaining)||0)} j restants`;
+      if(cloudSubscription?.status==="active")return `Formule ${subscriptionPlanName()} · Actif`;
+      if(cloudSubscription?.status==="expired")return "Abonnement expiré";
+      return "";
+    }
+    function subscriptionStatusCopy(){
+      const pending=pendingBillingPayment();
+      if(pending&&!billingRenewalBlocked())return "En attente de confirmation de l’opérateur. Votre formule s’activera automatiquement dès réception du paiement.";
+      if(!cloudSubscription)return "L’essai gratuit de 30 jours commencera à la création de votre première boutique.";
+      if(cloudSubscription.status==="trialing"){
+        const end=cloudSubscription.trial_ends_at;
+        const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
+        return `Essai gratuit en cours · ${days} jour(s) restant(s), jusqu’au ${dateLabel(end)}.`;
+      }
+      if(cloudSubscription.status==="active"){
+        const end=cloudSubscription.current_period_ends_at;
+        const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
+        return `Paiement confirmé. Votre formule ${subscriptionPlanName()} est active jusqu’au ${dateLabel(end)} (${days} jours restants).`;
+      }
+      if(cloudSubscription.status==="expired"){
+        const end=cloudSubscription.trial_ends_at||cloudSubscription.current_period_ends_at;
+        return `Votre abonnement a expiré le ${dateLabel(end)}. Vos données sont conservées en lecture seule, mais les nouvelles ventes et modifications sont bloquées.`;
+      }
+      return "Choisissez une formule. Le paiement sera effectué en XOF via GeniusPay.";
+    }
+    function subscriptionLifecycleBanner(){
+      if(!cloudActiveShop)return "";
+      if(!cloudSubscription){
+        const action=isOwner()?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Actualiser la formule</button>':"";
+        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Formule non vérifiée</strong><span>Les modifications sont temporairement suspendues jusqu’à la vérification de votre abonnement. Réessayez ou contactez le gérant.</span></div>${action}</aside>`;
+      }
+      const owner=isOwner(),plan=subscriptionPlanName();
+      const end=cloudSubscription.status==="trialing"
+        ?cloudSubscription.trial_ends_at
+        :cloudSubscription.current_period_ends_at;
+      const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
+      if(cloudSubscription.status==="expired"){
+        const date=end?dateLabel(end):"";
+        const action=owner?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Réactiver ma formule</button>':"";
+        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Abonnement expiré</strong><span>Votre abonnement a expiré le ${escapeHtml(date)}. Vos données sont conservées en lecture seule, mais les nouvelles ventes et modifications sont bloquées.</span></div>${action}</aside>`;
+      }
+      if(shopIsLockedByQuota(cloudActiveShop)){
+        const action=owner?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Choisir une formule supérieure</button>':"";
+        return `<aside class="subscription-readonly-banner is-locked" role="alert"><div><strong>Boutique verrouillée (hors quota)</strong><span>Cette boutique dépasse la limite de votre formule après le déclassement. Elle reste consultable en lecture seule.</span></div>${action}</aside>`;
+      }
+      if(!end||!["trialing","active"].includes(cloudSubscription.status))return "";
+      const expiry=new Date(end);
+      const date=dateLabel(expiry);
+      const time=expiry.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+      const action=owner?`<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">${days<=1?"Payer maintenant":"Renouveler maintenant"}</button>`:"";
+      if(days<=1){
+        const when=expiry.toDateString()===new Date().toDateString()?"aujourd’hui":date;
+        return `<aside class="subscription-expiry-banner is-urgent" role="alert"><div><strong>Votre formule arrive à échéance</strong><span>Votre abonnement expire ${when} à ${time}. Sans renouvellement, l’ajout de ventes et de produits sera suspendu.</span></div>${action}</aside>`;
+      }
+      if(days<=7){
+        return `<aside class="subscription-expiry-banner" role="status"><div><strong>Échéance dans ${days} jours</strong><span>Votre formule ${escapeHtml(plan)} expire le ${escapeHtml(date)} (dans ${days} jours). Renouvelez maintenant pour éviter toute interruption de caisse.</span></div>${action}</aside>`;
+      }
+      if(view==="dashboard"&&cloudSubscriptionNotifications.length){
+        const notification=cloudSubscriptionNotifications[0];
+        return `<aside class="subscription-inapp-notice" role="status"><div><strong>${escapeHtml(notification.title)}</strong><span>${escapeHtml(notification.message)}</span></div>${action}</aside>`;
+      }
+      return "";
+    }
+    function disableReadOnlyActions(root){
+      if(!currentCloudShopReadOnly())return;
+      const selectors=[
+        "[data-action]","[data-goto='pos']","[data-add]","[data-edit-product]",
+        "[data-toggle-product-active]","#checkout","#open-register","#close-register",
+        "#open-cash-from-pos","#cloud-employee-access-form button",
+        "[data-revoke-employee-access]","[data-reset-employee-access] button"
+      ];
+      root.querySelectorAll(selectors.join(",")).forEach(element=>{
+        element.disabled=true;
+        element.title="Réactivez votre formule pour effectuer cette modification.";
+      });
+      root.querySelectorAll([
+        "#discount","#payment","#customer","#received","#new-customer-name",
+        "#new-customer-phone","#opening-fund","#counted",
+        "#cloud-employee-access-form input","[data-reset-employee-access] input"
+      ].join(",")).forEach(element=>{element.disabled=true});
     }
     function cleanPublicCopy(markup){
       const replacements=[
@@ -269,7 +420,7 @@
           cash_registers:(stored.cash_registers||[]).filter(item=>localShopIds.has(item.shopId)),
           currentShopId:localShopIds.has(stored.currentShopId)?stored.currentShopId:null
         };
-      }catch(error){console.error("Lecture des données locales impossible.",error);return empty}
+      }catch{return empty}
     }
     function save(){
       const onlineIds=new Set([...cloudShops.map(s=>s.id),cloudActiveShop?.id].filter(Boolean));
@@ -287,7 +438,7 @@
         cash_registers:db.cash_registers.filter(item=>localShopIds.has(item.shopId))
       };
       try{localStorage.setItem(KEY,JSON.stringify(localDb))}
-      catch(error){console.error("Enregistrement local impossible.",error);toast("Enregistrement impossible. Vérifiez l’espace disponible.")}
+      catch{toast("Enregistrement impossible. Vérifiez l’espace disponible.")}
     }
     function loadTabState(){
       try{
@@ -302,11 +453,11 @@
           cloudViewMode:["auth","shops","create"].includes(state?.cloudViewMode)?state.cloudViewMode:"auth",
           cloudShopId:typeof state?.cloudShopId==="string"?state.cloudShopId:null,
         };
-      }catch(error){console.error("Lecture de la navigation de cet onglet impossible.",error);return{screen:"landing",view:"dashboard",cloudLoginMode:"owner",cloudAuthMode:"login",cloudViewMode:"auth",cloudShopId:null}}
+      }catch{return{screen:"landing",view:"dashboard",cloudLoginMode:"owner",cloudAuthMode:"login",cloudViewMode:"auth",cloudShopId:null}}
     }
     function saveTabState(){
       try{sessionStorage.setItem(TAB_STATE_KEY,JSON.stringify({screen,view,cloudLoginMode,cloudAuthMode,cloudViewMode,cloudShopId:cloudActiveShop?.id||pendingCloudShopId||null}))}
-      catch(error){console.error("Enregistrement de la navigation de cet onglet impossible.",error)}
+      catch{}
     }
     async function loadAllPages(queryFactory,label){
       const pageSize=500,rows=[];
@@ -534,7 +685,7 @@
     }
     function renderLanding(root){
       root.innerHTML=cleanPublicCopy(landingPage());
-      root.querySelector(".landing-nav .btn").insertAdjacentHTML("beforebegin",'<a href="#pour-qui">Pour qui ?</a><a href="#gratuit">Gratuit</a><a href="#faq">FAQ</a>');
+      root.querySelector(".landing-nav .btn").insertAdjacentHTML("beforebegin",'<a href="#pour-qui">Pour qui ?</a><a href="#gratuit">Offres</a><a href="#faq">FAQ</a>');
       root.querySelector(".landing-actions").insertAdjacentHTML("afterbegin",'<button class="btn" data-start="demo">Essayer la démo</button>');
       const landingHeader=root.querySelector(".landing-header");
       const landingHeaderInner=document.createElement("div");
@@ -605,20 +756,29 @@
       const target=document.getElementById("view");
       const renderers={dashboard:dashboardView,pos:posView,products:productsView,purchases:purchasesView,cash:cashView,reports:reportsView,team:teamView};
       target.innerHTML=cleanPublicCopy((renderers[view]||dashboardView)());
+      const lifecycleBanner=subscriptionLifecycleBanner();
+      if(lifecycleBanner){
+        target.insertAdjacentHTML("afterbegin",lifecycleBanner);
+        const manageButton=document.getElementById("subscription-banner-manage");
+        if(manageButton)manageButton.onclick=openSubscriptionDialog;
+      }
+      disableReadOnlyActions(target);
       bindView();
       if(cloudLoading&&cloudAction==="openShop")root.insertAdjacentHTML("beforeend",'<div class="cloud-loading-overlay"><section class="cloud-loading" role="status" aria-live="polite"><div class="cloud-loading-brand"><span class="brand-mark">S.</span><strong>Stokmo</strong></div><span class="cloud-spinner" aria-hidden="true"></span><p>Actualisation de votre espace…</p></section></div>');
       const retryButton=document.getElementById("cloud-timeout-retry");
       if(retryButton)retryButton.onclick=retryCloudState;
     }
     function cloudPage(){
-      const notice=cloudNotice?`<p class="cloud-notice ${cloudNoticeType==="success"?"cloud-notice-success":""}" role="status">${escapeHtml(userFacingMessage(cloudNotice))}</p>`:"";
+      const notice=cloudNotice?`<p class="cloud-notice ${cloudNoticeType==="success"?"cloud-notice-success":""}" role="status">${escapeHtml(cloudRecoveryMode?cloudNotice:userFacingMessage(cloudNotice))}</p>`:"";
       const retry=cloudTimedOut?'<button class="btn btn-sm cloud-retry-button" id="cloud-timeout-retry" type="button">Réessayer</button>':"";
       const resendConfirmation=cloudCanResendConfirmation?`<button class="cloud-link" id="cloud-resend-confirmation" type="button" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="resendConfirmation"?"Envoi en cours…":"Renvoyer l’e-mail de confirmation"}</button>`:"";
-      const authHeader=cloudUser?"":`<header class="cloud-auth-header"><a class="landing-brand" href="#accueil" aria-label="Stokmo, accueil"><span class="brand-mark">S.</span><span><span class="landing-brand-name" style="display:block">stokmo</span><span class="landing-brand-note">La boutique, bien tenue.</span></span></a><div class="cloud-auth-header-action">${cloudLoginMode==="employee"?'<span>Vous êtes gérant ?</span><button class="cloud-inline-link" id="cloud-owner-login" type="button">Connexion patron</button>':`<span>${cloudAuthMode==="signup"?"Déjà un espace ?":"Nouveau sur Stokmo ?"}</span><button class="cloud-inline-link" id="cloud-auth-toggle" type="button">${cloudAuthMode==="signup"?"Se connecter à son espace":"Créer un espace"}</button>`}</div></header>`;
+      const authHeader=cloudUser&&!cloudRecoveryMode?"":`<header class="cloud-auth-header"><a class="landing-brand" href="#accueil" aria-label="Stokmo, accueil"><span class="brand-mark">S.</span><span><span class="landing-brand-name" style="display:block">stokmo</span><span class="landing-brand-note">La boutique, bien tenue.</span></span></a>${cloudRecoveryMode?"":`<div class="cloud-auth-header-action">${cloudLoginMode==="employee"?'<span>Vous êtes gérant ?</span><button class="cloud-inline-link" id="cloud-owner-login" type="button">Connexion patron</button>':`<span>${cloudAuthMode==="signup"?"Déjà un espace ?":"Nouveau sur Stokmo ?"}</span><button class="cloud-inline-link" id="cloud-auth-toggle" type="button">${cloudAuthMode==="signup"?"Se connecter à son espace":"Créer un espace"}</button>`}</div>`}</header>`;
       const importShop=localShopForImport();
       const loadingMessage={
         auth:cloudLoginMode==="employee"?"Vérification des accès de votre boutique…":cloudAuthMode==="signup"?"Création de votre compte…":"Vérification de vos accès…",
         restore:"Chargement de votre espace…",
+        sendPasswordRecovery:"Envoi de la demande…",
+        updatePassword:"Mise à jour du mot de passe…",
         createShop:"Création de votre boutique…",
         openShop:"Ouverture de votre boutique…",
         signout:"Déconnexion en cours…",
@@ -631,6 +791,17 @@
       let panel="";
       if(!supabaseClient){
         panel='<p class="cloud-notice" role="status">Votre espace est momentanément indisponible. Réessayez plus tard.</p>';
+      }else if(cloudRecoveryMode==="pending"){
+        panel='<section class="cloud-loading" role="status" aria-live="polite"><div class="cloud-loading-brand"><span class="brand-mark">S.</span><strong>Stokmo</strong></div><span class="cloud-spinner" aria-hidden="true"></span><p>Vérification du lien de réinitialisation…</p></section>';
+      }else if(cloudRecoveryMode==="request"){
+        panel=`<h1>Mot de passe oublié ?</h1><p class="cloud-recovery-copy">Saisissez l’adresse e-mail associée à votre espace Stokmo. Nous vous enverrons les instructions de réinitialisation si un compte y est associé.</p><form class="cloud-form" id="cloud-recovery-request-form"><label class="field-label" for="cloud-recovery-email">Adresse e-mail</label><input class="field" id="cloud-recovery-email" name="email" type="email" required autocomplete="email" value="${escapeHtml(cloudEmail)}"><button class="btn btn-primary" type="submit" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="sendPasswordRecovery"?"Envoi en cours…":"Envoyer le lien"}</button></form><button class="cloud-inline-link cloud-recovery-back" id="cloud-recovery-back" type="button">Retour à la connexion</button>`;
+      }else if(cloudRecoveryMode==="update"){
+        panel=`<h1>Créer un nouveau mot de passe</h1><p class="cloud-recovery-copy">Choisissez un mot de passe d’au moins 8 caractères.</p><form class="cloud-form" id="cloud-recovery-update-form"><label class="field-label" for="cloud-recovery-password">Nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-password" name="password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-password-toggle" type="button" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div><label class="field-label" for="cloud-recovery-confirm">Confirmer le nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-confirm" name="confirm_password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-confirm-toggle" type="button" aria-label="Afficher la confirmation du nouveau mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="updatePassword"?"Mise à jour…":"Enregistrer le nouveau mot de passe"}</button></form>`;
+      }else if(cloudRecoveryMode==="invalid"||cloudRecoveryMode==="error"){
+        const recoveryProblem=cloudRecoveryMode==="invalid"
+          ?"Ce lien de réinitialisation a expiré ou n’est plus valide. Veuillez faire une nouvelle demande."
+          :"Impossible de vérifier ce lien de réinitialisation. Vérifiez votre connexion ou demandez un nouveau lien.";
+        panel=`<h1>${cloudRecoveryMode==="invalid"?"Lien de réinitialisation invalide":"Vérification impossible"}</h1><p class="cloud-notice" role="alert">${recoveryProblem}</p><button class="btn btn-primary cloud-recovery-resend" id="cloud-recovery-resend" type="button">Demander un nouveau lien</button>`;
       }else if(cloudLoading){
         panel=`<section class="cloud-loading" role="status" aria-live="polite"><div class="cloud-loading-brand"><span class="brand-mark">S.</span><strong>Stokmo</strong></div><span class="cloud-spinner" aria-hidden="true"></span><p>${loadingMessage}</p></section>`;
       }else if(!cloudUser){
@@ -638,30 +809,46 @@
           panel=`<form class="cloud-form" id="cloud-employee-auth-form">
             <label class="field-label" for="cloud-employee-username">Nom d’utilisateur</label><input class="field" id="cloud-employee-username" name="username" required minlength="3" maxlength="32" autocomplete="username" value="${escapeHtml(cloudEmployeeUsername)}">
             <label class="field-label" for="cloud-employee-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-employee-password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="current-password"><button class="password-toggle" id="cloud-employee-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
+            <p class="cloud-password-rule">Code oublié ? Demandez au propriétaire de votre boutique de le réinitialiser depuis son espace équipe.</p>
             <button class="btn btn-primary" type="submit">Accéder à la boutique</button>
           </form>
           `;
         }else{
           panel=`<form class="cloud-form" id="cloud-auth-form">
             <label class="field-label" for="cloud-email">Adresse e-mail</label><input class="field" id="cloud-email" name="email" type="email" required autocomplete="email" value="${escapeHtml(cloudEmail)}">
-            <label class="field-label" for="cloud-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-password" name="password" type="password" minlength="8" required autocomplete="${cloudAuthMode==="signup"?"new-password":"current-password"}"><button class="password-toggle" id="cloud-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
-            ${cloudAuthMode==="signup"?'<p class="cloud-password-rule">8 caractères minimum.</p>':""}
+            <label class="field-label" for="cloud-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-password" name="password" type="password" minlength="8" required autocomplete="${cloudAuthMode==="signup"?"new-password":"current-password"}" ${cloudAuthMode==="signup"?'aria-describedby="cloud-password-rule"':""}><button class="password-toggle" id="cloud-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
+            ${cloudAuthMode==="login"?'<button class="cloud-inline-link cloud-forgot-password" id="cloud-forgot-password" type="button">Mot de passe oublié ?</button>':""}
+            ${cloudAuthMode==="signup"?'<p class="cloud-password-rule" id="cloud-password-rule">8 caractères minimum, au moins une majuscule et un caractère spécial (ex. ! ou #).</p>':""}
             ${cloudAuthMode==="signup"?'<label class="field-label" for="cloud-password-confirm">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="cloud-password-confirm" name="confirm_password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-password-confirm-toggle" type="button" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div>':""}
             <button class="btn btn-primary" id="cloud-auth-submit" type="submit">${cloudAuthMode==="signup"?"Créer mon compte":"Se connecter"}</button>
-            ${cloudAuthMode==="signup"?'<p class="cloud-legal-consent">En créant votre espace Stokmo, vous acceptez nos <a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a> et notre <a href="#politique-confidentialite" data-legal="privacy">Politique de confidentialité</a>. Le service est gratuit et sans quota.</p>':""}
+            ${cloudAuthMode==="signup"?'<p class="cloud-legal-consent">En créant votre espace Stokmo, vous acceptez nos <a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a> et notre <a href="#politique-confidentialite" data-legal="privacy">Politique de confidentialité</a>. Un essai de 30 jours s’applique à votre première boutique.</p>':""}
           </form>
           <div class="cloud-employee-switch"><span>Vous travaillez dans une boutique ?</span><button class="cloud-inline-link" id="cloud-employee-mode" type="button">Accès employé</button></div>
           `;
         }
       }else{
-        const cards=cloudShops.map(s=>`<article class="cloud-shop"><div class="cloud-shop-heading"><div><strong>${escapeHtml(s.name)}</strong><span>${escapeHtml(s.location||s.sector)}</span>${s.phone?`<span>Tél. ${escapeHtml(s.phone)}</span>`:""}</div><span class="badge ${s.role==="owner"?"badge-orange":"badge-neutral"}">${s.role==="owner"?"Patron":"Employé"}</span></div><button class="btn btn-primary btn-sm cloud-open-shop" data-open-cloud-shop="${s.id}" type="button">Ouvrir l’espace <span aria-hidden="true">→</span></button>${s.role==="owner"&&importShop?`<button class="cloud-link" data-import-cloud-shop="${s.id}" type="button">Importer la démo locale « ${escapeHtml(importShop.name)} »</button>`:""}</article>`).join("");
+        const cards=cloudShops.map(s=>{
+          const locked=shopIsLockedByQuota(s);
+          const writable=(cloudSubscription?.status==="active"||cloudSubscription?.status==="trialing")&&!locked;
+          return `<article class="cloud-shop ${locked?"cloud-shop-locked":""}"><div class="cloud-shop-heading"><div><strong>${escapeHtml(s.name)}</strong><span>${escapeHtml(s.location||s.sector)}</span>${s.phone?`<span>Tél. ${escapeHtml(s.phone)}</span>`:""}</div><span class="badge ${locked?"badge-neutral":s.role==="owner"?"badge-orange":"badge-neutral"}">${locked?"Verrouillée (hors quota)":s.role==="owner"?"Patron":"Employé"}</span></div><button class="btn btn-primary btn-sm cloud-open-shop" data-open-cloud-shop="${s.id}" type="button">${locked?"Ouvrir en lecture seule":"Ouvrir l’espace"} <span aria-hidden="true">→</span></button>${s.role==="owner"&&importShop&&writable?`<button class="cloud-link" data-import-cloud-shop="${s.id}" type="button">Importer la démo locale « ${escapeHtml(importShop.name)} »</button>`:""}</article>`;
+        }).join("");
         const ownerShopCount=cloudShops.filter(s=>s.role==="owner").length;
         const canManageShops=!cloudShops.length||ownerShopCount>0;
-        const canCreate=canManageShops;
+        const hasCurrentSubscription=cloudSubscription?.status==="active"||cloudSubscription?.status==="trialing";
+        const withinShopQuota=Number.isInteger(cloudSubscription?.max_shops)&&ownerShopCount<cloudSubscription.max_shops;
+        const canCreate=canManageShops&&(
+          ownerShopCount===0&&!cloudSubscription
+          ||hasCurrentSubscription&&withinShopQuota
+        );
         if(!canCreate&&cloudViewMode==="create")cloudViewMode="shops";
         const returnShop=cloudShops.find(s=>s.id===cloudReturnShopId);
         const pageTitle=cloudViewMode==="create"?"Créer une boutique":"Mes boutiques";
         const backLink=cloudViewMode==="shops"?"":'<button class="cloud-link" id="cloud-show-shops" type="button">← Mes boutiques</button>';
+        const isFirstShop=ownerShopCount===0;
+        const selectedPlanCode=cloudCreateDraft?.planCode||cloudSubscription?.plan_code||landingSelectedPlanCode;
+        const planPicker=isFirstShop&&!cloudSubscription
+          ?`<section class="subscription-plan-picker"><h3>Choisissez votre formule Stokmo</h3><p>Votre essai gratuit de 30 jours concerne uniquement cette première boutique. Les codes employés sont affectés à une boutique précise : chaque employé travaille dans sa boutique.</p>${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:`<div class="subscription-plan-grid">${cloudSubscriptionPlans.map(plan=>subscriptionPlanOption(plan,selectedPlanCode,"first_shop_plan")).join("")}</div>`}</section>`
+          :`<section class="subscription-plan-picker"><h3>Formule du compte</h3><p>${cloudSubscription?`${escapeHtml(cloudSubscription.plan_name)} · ${cloudSubscription.status==="trialing"?"essai en cours":cloudSubscription.status==="active"?"abonnement actif":"abonnement expiré"}.`:"Votre formule est liée à la première boutique."} La création d’une boutique supplémentaire ne réinitialise pas l’essai de 30 jours.</p></section>`;
         const createForm=`<div class="cloud-create-layout">
           <form class="cloud-create" id="cloud-create-form">
             <label class="field-label" for="cloud-shop-name">Nom de la boutique</label><input class="field" id="cloud-shop-name" name="name" required maxlength="120" placeholder="Ex. Boutique Aïcha">
@@ -670,14 +857,15 @@
             ${importShop?`<label class="cloud-import-option"><input type="checkbox" name="import_local"><span>Importer les données locales de <strong>${escapeHtml(importShop.name)}</strong> (produits, ventes, clients et caisse)</span></label>`:""}
             <label class="field-label" for="cloud-sector">Activité</label><select class="field" id="cloud-sector" name="sector"><option>Cosmétiques & mèches</option><option>Téléphonie</option><option>Prêt-à-porter</option><option>Alimentation</option><option value="__other">Autre activité</option></select>
             <div class="form-group" id="cloud-other-sector-wrap" hidden><label class="field-label" for="cloud-other-sector">Précisez votre activité</label><input class="field" id="cloud-other-sector" name="other_sector" maxlength="80" placeholder="Ex. Quincaillerie"></div>
-            <button class="btn btn-primary" type="submit">Créer la boutique</button>
+            ${planPicker}
+            <button class="btn btn-primary" type="submit" ${!canCreate||(isFirstShop&&!cloudSubscription&&!cloudSubscriptionPlans.length)?"disabled":""}>Créer la boutique</button>
           </form>
           <aside class="cloud-create-summary">
-            <span class="cloud-summary-eyebrow">SERVICE GRATUIT</span>
+            <span class="cloud-summary-eyebrow">ESSAI 30 JOURS</span>
             <h3>Un espace à votre nom</h3>
             <div class="cloud-summary-item"><span>Rôle attribué</span><strong>Patron</strong><small>Vous aurez accès à toute la gestion de votre boutique.</small></div>
-            <div class="cloud-summary-item"><span>Accès</span><strong>Gratuit et illimité</strong><small>Aucune limite de boutiques ou d’employés.</small></div>
-            <div class="cloud-summary-item"><span>Votre équipe</span><small>Créez autant d’accès employés que nécessaire.</small></div>
+            <div class="cloud-summary-item"><span>Après l’essai</span><strong>Offres dès 5 000 XOF / mois</strong><small>Sans débit automatique. L’espace passe en lecture seule jusqu’au paiement confirmé.</small></div>
+            <div class="cloud-summary-item"><span>Votre équipe</span><small>Créez des codes employés pour chaque boutique, dans les limites de votre formule. Chaque employé travaille avec sa boutique.</small></div>
           </aside>
         </div>`;
         if(cloudViewMode==="create"){
@@ -687,20 +875,219 @@
             ${cloudShops.length?`<div class="cloud-shop-list">${cards}</div>`:`<section class="cloud-empty-state"><div class="cloud-empty-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M7 20h34v22H7zM4 20l4-13h32l4 13M4 20a5 5 0 0 0 10 0 5 5 0 0 0 10 0 5 5 0 0 0 10 0 5 5 0 0 0 10 0M17 42V29h14v13"/></svg></div><h3>Créez votre première boutique</h3><p>Gérez votre stock, votre caisse et vos ventes depuis un seul espace.</p>${canCreate?'<button class="btn btn-primary" id="cloud-new-shop" type="button">＋ Nouvelle boutique</button>':""}</section>`}
             ${cloudShops.length&&canCreate?'<div class="cloud-shop-actions"><button class="btn btn-primary" id="cloud-new-shop" type="button">＋ Nouvelle boutique</button></div>':""}`;
         }
-        panel=`<div class="cloud-connected-heading">${backLink&&cloudViewMode!=="shops"?backLink:""}<h2>${pageTitle}</h2></div>${panel}`;
+        const manageBilling=canManageShops?'<button class="btn btn-sm" id="cloud-manage-subscription" type="button">Offre & abonnement</button>':"";
+        panel=`<div class="cloud-connected-heading">${backLink&&cloudViewMode!=="shops"?backLink:""}<h2>${pageTitle}</h2>${manageBilling}</div>${cloudBillingError&&cloudViewMode==="shops"?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:""}${panel}`;
       }
       const connected=!!cloudUser;
+      const metadataAccountName=String(cloudUser?.user_metadata?.full_name??cloudUser?.user_metadata?.name??"").trim();
+      const accountName=metadataAccountName&&!metadataAccountName.includes("@")?metadataAccountName.slice(0,48):"Mon espace";
+      const accountInitials=accountName.split(/\s+/).slice(0,2).map(part=>part.charAt(0)).join("").toUpperCase();
       const authTitle=cloudLoginMode==="employee"?"Accès employé":cloudAuthMode==="signup"?"Créer un compte":"Connexion";
-      return `<main class="cloud-page ${connected?"cloud-page-connected":""}">${connected?`<header class="cloud-topbar"><div class="cloud-topbar-left"><a class="cloud-brand" href="#accueil"><span class="brand-mark">S.</span><span>Stokmo</span></a></div><div class="cloud-topbar-account"><div><span>Connecté avec</span><strong>${escapeHtml(cloudUser.email||"")}</strong></div><button class="cloud-link" id="cloud-signout" type="button">Se déconnecter</button></div></header>`:authHeader}<section class="cloud-card ${connected?"cloud-card-wide":""}">${connected?"":`<button class="site-link" id="cloud-back" type="button">← Retour au site</button><h1>${authTitle}</h1>`}${notice}${retry}${resendConfirmation}${panel}</section>${connected?'<footer class="cloud-footer"><span>Stokmo</span><span>Votre espace de gestion, simplement.</span><nav class="cloud-footer-legal" aria-label="Informations légales"><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Confidentialité</a></nav></footer>':""}</main>`;
+      return `<main class="cloud-page ${connected?"cloud-page-connected":""}">${connected?`<header class="cloud-topbar"><div class="cloud-topbar-left"><a class="cloud-brand" href="#accueil"><span class="brand-mark">S.</span><span>Stokmo</span></a></div><div class="cloud-topbar-account"><div class="cloud-account-identity"><span class="cloud-account-avatar" aria-hidden="true">${escapeHtml(accountInitials)}</span><span class="cloud-account-label">${escapeHtml(accountName)}</span></div><button class="cloud-signout-button" id="cloud-signout" type="button" aria-label="Se déconnecter">Déconnexion</button></div></header>`:authHeader}<section class="cloud-card ${connected?"cloud-card-wide":""}">${connected||cloudRecoveryMode?"":`<button class="site-link" id="cloud-back" type="button">← Retour au site</button><h1>${authTitle}</h1>`}${notice}${retry}${resendConfirmation}${panel}</section>${connected?'<footer class="cloud-footer"><span>Stokmo</span><span>Votre espace de gestion, simplement.</span><nav class="cloud-footer-legal" aria-label="Informations légales"><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Confidentialité</a></nav></footer>':""}</main>`;
+    }
+    function openSubscriptionDialog(){
+      if(!cloudUser||cloudUser.is_anonymous||cloudUser.user_metadata?.is_anonymous)return;
+      const returnFocus=document.activeElement;
+      let pendingPayment=pendingBillingPayment();
+      let selectedPlanCode=pendingPayment?.plan||cloudSubscription?.plan_code||"croissance";
+      const dialog=document.createElement("dialog");
+      dialog.className="subscription-dialog";
+      dialog.setAttribute("aria-labelledby","subscription-dialog-title");
+      const renderDialog=()=>{
+        const renewalBlocked=billingRenewalBlocked();
+        const selectedPlan=cloudSubscriptionPlans.find(plan=>plan.code===selectedPlanCode);
+        const pendingPlan=cloudSubscriptionPlans.find(plan=>plan.code===pendingPayment?.plan);
+        const lateReviewPayment=cloudPayments.find(payment=>payment.manual_review_required);
+        const planOptions=cloudSubscriptionPlans.map(plan=>subscriptionPlanOption(plan,selectedPlanCode,"billing_plan",!!pendingPayment||!!lateReviewPayment)).join("");
+        const payButton=renewalBlocked?"":lateReviewPayment
+          ?'<button class="btn btn-primary billing-payment-button" type="button" disabled>Paiement en cours de vérification</button>'
+          :pendingPayment
+          ?`<button class="btn btn-primary billing-payment-button" id="billing-payment-button" type="button">${pendingPayment.checkout_url?"Reprendre le paiement":"Réessayer la préparation du paiement"}${pendingPlan?` · ${escapeHtml(pendingPlan.name)}`:""}</button>`
+          :`<button class="btn btn-primary billing-payment-button" id="billing-payment-button" type="button" ${selectedPlan?"":"disabled"}>${selectedPlan?`${cloudSubscription?.status==="active"?"Renouveler":"Payer"} ${escapeHtml(xofMoney(selectedPlan.monthly_price_fcfa))}`:"Offres indisponibles"}</button>`;
+        const history=cloudPayments.length
+          ?`<div class="billing-history">${cloudPayments.map(payment=>{const status=billingPaymentStatus(payment);return `<div class="billing-history-row"><span><strong>${escapeHtml(payment.plan)}</strong><small>${dateLabel(payment.created_at)}</small></span><span><strong>${escapeHtml(xofMoney(payment.amount_xof))}</strong><small class="billing-status-${escapeHtml(status)}">${status==="paid"?"Payé":status==="pending"?"En attente":status==="review"?"Vérification requise":status==="cancelled"?"Annulé":status==="failed"?"Échec":"Expiré"}</small></span></div>`}).join("")}</div>`
+          :'<p class="cloud-muted">Aucun paiement GeniusPay enregistré.</p>';
+        const statusBadge=subscriptionStatusBadge();
+        dialog.innerHTML=`<header class="subscription-dialog-head"><div><p class="cloud-summary-eyebrow">STOKMO · ABONNEMENT</p><h2 id="subscription-dialog-title">Votre formule</h2></div><button class="legal-dialog-close" id="subscription-dialog-close" type="button" aria-label="Fermer">×</button></header>${statusBadge?`<p class="subscription-status-badge">${escapeHtml(statusBadge)}</p>`:""}<p class="subscription-status-copy">${escapeHtml(subscriptionStatusCopy())}</p>${lateReviewPayment?'<p class="billing-review-note" role="alert">GeniusPay a confirmé un paiement après le délai de 15 minutes. Votre formule n’a pas été activée et ce paiement doit être vérifié. Ne payez pas à nouveau avant le retour de l’assistance Stokmo.</p>':""}${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:""}${renewalBlocked?`<p class="billing-renewal-note">${escapeHtml(billingRenewalMessage())}</p>`:`<div class="subscription-plan-grid">${planOptions}</div>`}${pendingPayment&&!renewalBlocked?'<p class="billing-pending-note">Vous avez 15 minutes pour terminer ce paiement. Passé ce délai, il sera annulé et vous pourrez réessayer.</p>':""}<div class="subscription-dialog-actions">${payButton}<button class="btn" id="billing-refresh" type="button">Actualiser le statut</button></div><section class="billing-history-section"><h3>Historique des paiements</h3>${history}</section>${renewalBlocked?"":'<p class="billing-security-note">Après confirmation de votre paiement, votre formule sera activée.</p>'}`;
+        dialog.querySelector("#subscription-dialog-close").onclick=()=>dialog.close();
+        dialog.querySelector("#billing-refresh").onclick=async event=>{
+          const button=event.currentTarget;
+          button.disabled=true;
+          await loadOwnerBilling();
+          pendingPayment=pendingBillingPayment();
+          if(pendingPayment)selectedPlanCode=pendingPayment.plan;
+          if(screen==="app")render();
+          renderDialog();
+        };
+        dialog.querySelectorAll('input[name="billing_plan"]').forEach(input=>input.addEventListener("change",()=>{
+          selectedPlanCode=input.value;
+          renderDialog();
+        }));
+        const paymentButton=dialog.querySelector("#billing-payment-button");
+        if(paymentButton)paymentButton.onclick=async event=>{
+            if(pendingPayment?.checkout_url){window.location.assign(pendingPayment.checkout_url);return}
+            await startGeniusPayCheckout(pendingPayment?.plan||selectedPlanCode,event.currentTarget);
+          };
+      };
+      renderDialog();
+      dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()});
+      dialog.addEventListener("close",()=>{
+        dialog.remove();
+        if(returnFocus?.isConnected)returnFocus.focus();
+      });
+      document.body.appendChild(dialog);
+      dialog.showModal();
+    }
+    async function startGeniusPayCheckout(planCode,button){
+      try{
+        const checkout=await runCloudAction("billing",button,"Préparation du paiement GeniusPay…",async()=>{
+          const {data,error}=await supabaseClient.functions.invoke("geniuspay-checkout",{body:{plan_code:planCode}});
+          if(error){
+            let message=error.message;
+            if(error.context&&typeof error.context.json==="function"){
+              const details=await error.context.json().catch(()=>null);
+              if(typeof details?.error==="string")message=details.error;
+            }
+            throw new Error(message);
+          }
+          if(!checkoutUrlIsSafe(data?.checkout_url))throw new Error("GeniusPay n’a pas renvoyé un lien de paiement valide.");
+          return data;
+        });
+        window.location.assign(checkout.checkout_url);
+      }catch(error){
+        toast(userFacingMessage(error.message,"Le paiement n’a pas pu être préparé. Réessayez."));
+      }
+    }
+    function checkoutUrlIsSafe(value){
+      if(typeof value!=="string")return false;
+      try{
+        const url=new URL(value);
+        return url.protocol==="https:"&&!!url.hostname&&!url.username&&!url.password;
+      }catch{return false}
+    }
+    function cleanPasswordRecoveryUrl(){
+      const url=new URL(window.location.href);
+      const sensitiveParams=["code","access_token","refresh_token","token_type","expires_in","expires_at","error","error_code","error_description","type"];
+      sensitiveParams.forEach(key=>url.searchParams.delete(key));
+      const hashParams=new URLSearchParams(url.hash.replace(/^#/,""));
+      if(sensitiveParams.some(key=>hashParams.has(key)))url.hash="";
+      window.history.replaceState(window.history.state,document.title,`${url.pathname}${url.search}${url.hash}`);
+    }
+    function isInvalidRecoveryLinkError(error){
+      return /(?:otp|recovery|token).*(?:expired|invalid)|(?:expired|invalid).*(?:otp|recovery|token)|email link.*(?:expired|invalid)|(?:expired|invalid).*email link|auth session missing/i.test(String(error?.message||""));
+    }
+    function bindPasswordRecovery(){
+      const forgotButton=document.getElementById("cloud-forgot-password");
+      if(forgotButton)forgotButton.onclick=()=>{
+        cloudEmail=document.getElementById("cloud-email").value.trim();
+        cloudRecoveryMode="request";cloudNotice="";cloudNoticeType="error";render();
+      };
+      const backButton=document.getElementById("cloud-recovery-back");
+      if(backButton)backButton.onclick=()=>{
+        cloudRecoveryMode="";cloudNotice="";cloudNoticeType="error";cloudAuthMode="login";render();
+      };
+      const resendButton=document.getElementById("cloud-recovery-resend");
+      if(resendButton)resendButton.onclick=()=>{
+        cloudRecoveryMode="request";cloudNotice="";cloudNoticeType="error";render();
+      };
+      const requestForm=document.getElementById("cloud-recovery-request-form");
+      if(requestForm)requestForm.onsubmit=async event=>{
+        event.preventDefault();
+        if(cloudLoading)return;
+        const form=new FormData(requestForm),email=String(form.get("email")).trim();
+        cloudEmail=email;
+        startCloudLoading("sendPasswordRecovery");cloudNotice="";cloudNoticeType="error";render();
+        try{
+          const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+window.location.pathname});
+          if(error)throw error;
+          cloudNotice="Si un compte est associé à cette adresse e-mail, un lien de réinitialisation vient d’être envoyé. Vérifiez votre boîte de réception et vos courriers indésirables.";
+          cloudNoticeType="success";
+        }catch(error){
+          cloudNotice=userFacingMessage(error?.message,"L’envoi n’a pas pu aboutir. Vérifiez votre connexion, puis réessayez.");
+          cloudNoticeType="error";
+        }
+        finishCloudLoading();render();
+      };
+      const passwordInput=document.getElementById("cloud-recovery-password");
+      const confirmInput=document.getElementById("cloud-recovery-confirm");
+      const bindToggle=(input,button,label)=>{
+        if(!input||!button)return;
+        button.onclick=()=>{
+          const show=input.type==="password";
+          input.type=show?"text":"password";button.textContent=show?"Masquer":"Afficher";
+          button.setAttribute("aria-label",`${show?"Masquer":"Afficher"} ${label}`);
+          button.setAttribute("aria-pressed",String(show));
+        };
+      };
+      bindToggle(passwordInput,document.getElementById("cloud-recovery-password-toggle"),"le nouveau mot de passe");
+      bindToggle(confirmInput,document.getElementById("cloud-recovery-confirm-toggle"),"la confirmation du nouveau mot de passe");
+      const updateForm=document.getElementById("cloud-recovery-update-form");
+      if(!updateForm)return;
+      const validateMatch=()=>{
+        const mismatch=confirmInput.value!==""&&confirmInput.value!==passwordInput.value;
+        confirmInput.setCustomValidity(mismatch?"Les mots de passe ne correspondent pas.":"");
+        if(mismatch)confirmInput.setAttribute("aria-invalid","true");
+        else confirmInput.removeAttribute("aria-invalid");
+      };
+      passwordInput.addEventListener("input",validateMatch);
+      confirmInput.addEventListener("input",validateMatch);
+      updateForm.onsubmit=async event=>{
+        event.preventDefault();
+        if(cloudLoading)return;
+        const password=passwordInput.value;
+        if(password.length<8){
+          passwordInput.setCustomValidity("Le mot de passe doit contenir au moins 8 caractères.");
+          passwordInput.reportValidity();
+          return;
+        }
+        passwordInput.setCustomValidity("");
+        validateMatch();
+        if(!updateForm.reportValidity())return;
+        startCloudLoading("updatePassword");cloudNotice="";cloudNoticeType="error";render();
+        try{
+          const {data,error}=await supabaseClient.auth.updateUser({password});
+          if(error)throw error;
+          cleanPasswordRecoveryUrl();
+          cloudRecoveryMode="";cloudUser=data.user||cloudUser;cloudSessionChecked=true;
+          cloudViewMode="shops";cloudNotice="";cloudLoading=false;cloudAction="";
+          toast("Votre mot de passe a bien été mis à jour.");
+          startCloudLoading("restore");render();
+          try{
+            await loadCloudShops();
+            if(cloudShops.length===1){
+              await openCloudShop(cloudShops[0].id);
+            }else{
+              finishCloudLoading(true);render();
+            }
+          }catch(loadError){
+            finishCloudLoading();
+            cloudNotice="Impossible de charger votre espace après la mise à jour. Actualisez la page pour réessayer.";
+            cloudNoticeType="error";render();
+          }
+          return;
+        }catch(error){
+          finishCloudLoading();
+          if(isInvalidRecoveryLinkError(error)){
+            cloudUser=null;cloudRecoveryMode="invalid";
+            cloudNotice="";
+          }else{
+            cloudRecoveryMode="update";
+            cloudNotice=userFacingMessage(error?.message,"Impossible de modifier le mot de passe. Réessayez.");
+          }
+          cloudNoticeType="error";render();
+        }
+      };
     }
     function bindCloud(){
-      const returnToLanding=()=>{screen="landing";cloudNotice="";render()};
+      const returnToLanding=()=>{screen="landing";cloudRecoveryMode="";cloudNotice="";render()};
       const backButton=document.getElementById("cloud-back");
       if(backButton)backButton.onclick=returnToLanding;
       const authLogo=document.querySelector(".cloud-auth-header .landing-brand");
       if(authLogo)authLogo.onclick=event=>{event.preventDefault();returnToLanding()};
       const retryButton=document.getElementById("cloud-timeout-retry");
       if(retryButton)retryButton.onclick=retryCloudState;
+      bindPasswordRecovery();
+      if(cloudRecoveryMode==="pending")return;
       if(!supabaseClient||cloudLoading)return;
       if(!cloudSessionChecked){restoreCloudSession();return}
       if(!cloudUser){
@@ -741,7 +1128,6 @@
               let signOutError=null;
               try{const result=await supabaseClient.auth.signOut();signOutError=result.error}
               catch(cleanupError){signOutError=cleanupError}
-              if(signOutError)console.error("Fermeture de la session employé impossible.",signOutError);
               cloudUser=null;cloudShops=[];cloudSessionChecked=true;
               cloudNotice=signOutError?"La connexion n’a pas abouti. Actualisez la page avant de réessayer.":`Connexion impossible : ${userFacingMessage(error.message,"Vérifiez votre identifiant et votre mot de passe.")}`;
               cloudNoticeType="error";
@@ -778,6 +1164,19 @@
         bindAuthPasswordToggle("cloud-password","cloud-password-toggle","le mot de passe");
         bindAuthPasswordToggle("cloud-password-confirm","cloud-password-confirm-toggle","la confirmation du mot de passe");
         const passwordInput=document.getElementById("cloud-password"),confirmPasswordInput=document.getElementById("cloud-password-confirm");
+        const passwordPolicyMessage=value=>{
+          if(value.length<8)return "Le mot de passe doit contenir au moins 8 caractères.";
+          if(!/\p{Lu}/u.test(value))return "Ajoutez au moins une majuscule (A–Z).";
+          if(!/[^\p{L}\p{N}\s]/u.test(value))return "Ajoutez au moins un caractère spécial, par exemple ! ou #.";
+          return "";
+        };
+        const validatePasswordStrength=()=>{
+          if(!confirmPasswordInput)return;
+          const message=passwordInput.value?passwordPolicyMessage(passwordInput.value):"";
+          passwordInput.setCustomValidity(message);
+          if(message)passwordInput.setAttribute("aria-invalid","true");
+          else passwordInput.removeAttribute("aria-invalid");
+        };
         if(confirmPasswordInput){
           const validatePasswordMatch=()=>{
             const mismatch=confirmPasswordInput.value!==""&&confirmPasswordInput.value!==passwordInput.value;
@@ -785,16 +1184,27 @@
             if(mismatch)confirmPasswordInput.setAttribute("aria-invalid","true");
             else confirmPasswordInput.removeAttribute("aria-invalid");
           };
-          passwordInput.addEventListener("input",validatePasswordMatch);
+          passwordInput.addEventListener("input",()=>{validatePasswordStrength();validatePasswordMatch()});
           confirmPasswordInput.addEventListener("input",validatePasswordMatch);
         }
         document.getElementById("cloud-auth-form").onsubmit=async e=>{
           e.preventDefault();if(cloudLoading)return;
           const form=new FormData(e.currentTarget),email=String(form.get("email")).trim(),password=String(form.get("password")),submittedMode=cloudAuthMode;
-          if(submittedMode==="signup"&&password!==String(form.get("confirm_password"))){
-            confirmPasswordInput.setCustomValidity("Les mots de passe ne correspondent pas.");
-            confirmPasswordInput.reportValidity();
-            return;
+          const selectedPlanForEmail=savedPlanSelection(email);
+          if(selectedPlanForEmail)landingSelectedPlanCode=selectedPlanForEmail;
+          else if(email)landingSelectedPlanCode="croissance";
+          storePlanSelection(landingSelectedPlanCode,email);
+          if(submittedMode==="signup"){
+            validatePasswordStrength();
+            if(passwordInput.validationMessage){
+              passwordInput.reportValidity();
+              return;
+            }
+            if(password!==String(form.get("confirm_password"))){
+              confirmPasswordInput.setCustomValidity("Les mots de passe ne correspondent pas.");
+              confirmPasswordInput.reportValidity();
+              return;
+            }
           }
           startCloudLoading("auth");cloudEmail=email;cloudCanResendConfirmation=false;cloudNotice="";cloudNoticeType="error";render();
           try{
@@ -803,7 +1213,7 @@
               ?await supabaseClient.auth.signUp({email,password,...(signUpOptions?{options:signUpOptions}:{})})
               :await supabaseClient.auth.signInWithPassword({email,password});
             if(result.error){
-              cloudNotice=userFacingMessage(result.error.message);cloudNoticeType="error";
+              cloudNotice=userFacingMessage(result.error.message,"Impossible de créer le compte ou de se connecter. Vérifiez vos informations, puis réessayez.");cloudNoticeType="error";
               cloudCanResendConfirmation=submittedMode==="signup"&&/error sending confirmation email|confirmation email.*(?:send|delivery)|failed to send.*email/i.test(result.error.message);
             }
             else if(submittedMode==="signup"&&!result.data.session){
@@ -814,11 +1224,12 @@
             if(cloudUser&&cloudShops.length===1){
               cloudLoading=false;cloudAction="";
               await openCloudShop(cloudShops[0].id);
+              handleBillingReturn();
               return;
             }
             if(cloudUser)cloudViewMode="shops";
-          }catch(error){cloudNotice=`Connexion impossible : ${error.message||"vérifiez votre connexion Internet."}`;cloudNoticeType="error"}
-          cloudLoading=false;cloudAction="";render();
+          }catch(error){cloudNotice=`Connexion impossible : ${userFacingMessage(error.message,"Vérifiez votre connexion Internet, puis réessayez.")}`;cloudNoticeType="error"}
+          cloudLoading=false;cloudAction="";render();handleBillingReturn();
         };
         return;
       }
@@ -826,6 +1237,8 @@
       if(newShopButton)newShopButton.onclick=()=>{cloudViewMode="create";cloudNotice="";render()};
       const showShopsButton=document.getElementById("cloud-show-shops");
       if(showShopsButton)showShopsButton.onclick=()=>{cloudViewMode="shops";cloudNotice="";render()};
+      const manageBillingButton=document.getElementById("cloud-manage-subscription");
+      if(manageBillingButton)manageBillingButton.onclick=openSubscriptionDialog;
       const returnShopButton=document.getElementById("cloud-return-shop");
       if(returnShopButton&&cloudReturnShopId)returnShopButton.onclick=()=>openCloudShop(cloudReturnShopId);
       document.querySelectorAll("[data-open-cloud-shop]").forEach(button=>button.onclick=()=>openCloudShop(button.dataset.openCloudShop));
@@ -842,12 +1255,18 @@
         createForm.elements.namedItem("name").value=cloudCreateDraft.name;
         createForm.elements.namedItem("location").value=cloudCreateDraft.location;
         createForm.elements.namedItem("phone").value=cloudCreateDraft.phone;
+        const planInput=createForm.querySelector(`input[name="first_shop_plan"][value="${cloudCreateDraft.planCode}"]`);
+        if(planInput)planInput.checked=true;
         const importInput=createForm.elements.namedItem("import_local");
         if(importInput)importInput.checked=cloudCreateDraft.importLocal;
       }
       const cloudSector=document.getElementById("cloud-sector");
       if(cloudSector&&cloudCreateDraft)cloudSector.value=cloudCreateDraft.sector;
       if(cloudSector)bindOtherSector(cloudSector,"cloud-other-sector-wrap","cloud-other-sector");
+      if(createForm)createForm.querySelectorAll('input[name="first_shop_plan"]').forEach(input=>input.addEventListener("change",()=>{
+        landingSelectedPlanCode=input.value;
+        storePlanSelection(landingSelectedPlanCode,cloudEmail);
+      }));
       if(cloudCreateDraft){
         const otherSector=document.getElementById("cloud-other-sector");
         if(otherSector)otherSector.value=cloudCreateDraft.otherSector;
@@ -856,23 +1275,23 @@
         e.preventDefault();const form=new FormData(e.currentTarget);
         const sector=String(form.get("sector"))==="__other"?String(form.get("other_sector")||"").trim():String(form.get("sector"));
         if(!sector){document.getElementById("cloud-other-sector").focus();return}
-        cloudCreateDraft={name:String(form.get("name")||"").trim(),location:String(form.get("location")||"").trim(),phone:String(form.get("phone")||"").trim(),sector:String(form.get("sector")||""),otherSector:String(form.get("other_sector")||"").trim(),importLocal:form.get("import_local")==="on"};
+        cloudCreateDraft={name:String(form.get("name")||"").trim(),location:String(form.get("location")||"").trim(),phone:String(form.get("phone")||"").trim(),sector:String(form.get("sector")||""),otherSector:String(form.get("other_sector")||"").trim(),importLocal:form.get("import_local")==="on",planCode:String(form.get("first_shop_plan")||cloudSubscription?.plan_code||landingSelectedPlanCode)};
         const importSource=localShopForImport();
         const importSnapshot=form.get("import_local")==="on"&&importSource?localShopSnapshot(importSource.id):null;
         startCloudLoading("createShop");cloudNotice="";cloudNoticeType="error";render();
         try{
-          const {data:shopId,error}=await supabaseClient.rpc("create_shop",{p_name:String(form.get("name")).trim(),p_sector:sector,p_plan_code:"croissance",p_location:String(form.get("location")||"").trim(),p_phone:String(form.get("phone")||"").trim()});
+          const {data:shopId,error}=await supabaseClient.rpc("create_shop",{p_name:String(form.get("name")).trim(),p_sector:sector,p_plan_code:cloudCreateDraft.planCode,p_location:String(form.get("location")||"").trim(),p_phone:String(form.get("phone")||"").trim()});
           if(error?.code==="PGRST202"){
-            console.error("La fonction create_shop n’est pas disponible dans le cache de schéma Supabase.",error);
             cloudNotice="La création de boutique est momentanément indisponible. Réessayez plus tard.";
             cloudNoticeType="error";
-          }else if(error){cloudNotice=error.message;cloudNoticeType="error"}
+          }else if(error){cloudNotice=userFacingMessage(error.message);cloudNoticeType="error"}
           else{
             cloudCreateDraft=null;
+            clearPlanSelection();
             if(importSnapshot){
               const {error:importError}=await supabaseClient.rpc("import_shop_snapshot",{p_shop_id:shopId,p_snapshot:importSnapshot});
               if(importError){
-                cloudNotice=`Boutique créée, mais l’import a échoué : ${importError.message}. La boutique en ligne est restée vide.`;
+                cloudNotice="Boutique créée, mais l’import n’a pas abouti. Vous pouvez importer vos données depuis la boutique, ou réessayer plus tard.";
                 cloudNoticeType="error";await loadCloudShops();cloudLoading=false;cloudAction="";render();return;
               }
             }
@@ -882,11 +1301,12 @@
             await openCloudShop(shopId);
             return;
           }
-        }catch(error){cloudNotice=`Création impossible : ${error.message||"vérifiez votre connexion Internet."}`;cloudNoticeType="error"}
+        }catch(error){cloudNotice=`Création impossible : ${userFacingMessage(error.message,"vérifiez votre connexion Internet.")}`;cloudNoticeType="error"}
         cloudLoading=false;cloudAction="";render();
       };
     }
     async function signOutCloud(button=null){
+      clearPlanSelection();
       const returnToApp=screen==="app";
       try{
         await runCloudAction("signout",button,"Déconnexion en cours…",async()=>{
@@ -903,6 +1323,7 @@
       leaveCloudWorkspace();
       removeCloudWorkspaceCache();
       cloudUser=null;cloudShops=[];cloudEmployeeUsername="";cloudEmployeeAccesses=[];
+      cloudSubscription=null;cloudSubscriptionPlans=[];cloudPayments=[];cloudSubscriptionNotifications=[];cloudBillingError="";
       cloudAccessLoadedForShop="";cloudAccessLoadingForShop="";cloudAccessLoadErrorForShop="";
       cloudActiveShop=null;cloudActiveRole="";cloudReturnShopId=null;pendingCloudShopId=null;
       cloudLoginMode="owner";cloudAuthMode="login";cloudCanResendConfirmation=false;
@@ -942,6 +1363,7 @@
           if(restoredShop){
             cloudLoading=false;cloudAction="";
             await openCloudShop(restoredShop.id,view);
+            handleBillingReturn();
             return;
           }
           pendingCloudShopId=null;
@@ -949,30 +1371,104 @@
         if(cloudUser&&cloudShops.length===1){
           cloudLoading=false;cloudAction="";
           await openCloudShop(cloudShops[0].id,view);
+          handleBillingReturn();
           return;
         }
       }catch(error){
-        console.error("Chargement de l’espace en ligne impossible.",error);
         const anonymousUser=!!(cloudUser?.is_anonymous||cloudUser?.user_metadata?.is_anonymous);
         if(anonymousUser){
-          try{const {error:signOutError}=await supabaseClient.auth.signOut();if(signOutError)console.error("Fermeture de la session employé impossible.",signOutError)}
-          catch(signOutError){console.error("Fermeture de la session employé impossible.",signOutError)}
+          try{await supabaseClient.auth.signOut()}
+          catch{}
           cloudUser=null;cloudShops=[];cloudLoginMode="employee";cloudViewMode="auth";
           cloudNotice="Impossible de vérifier cet accès. Vérifiez votre connexion, puis réessayez.";
         }else cloudNotice="Impossible de charger votre espace. Vérifiez votre connexion Internet, puis actualisez la page.";
         cloudSessionChecked=true;
       }
-      cloudLoading=false;cloudAction="";render();
+      cloudLoading=false;cloudAction="";render();handleBillingReturn();
+    }
+    function handleBillingReturn(){
+      if(!cloudBillingReturn||!cloudUser||cloudUser.is_anonymous||cloudUser.user_metadata?.is_anonymous)return;
+      cloudBillingReturn=false;
+      const url=new URL(window.location.href);
+      url.searchParams.delete("billing_return");
+      window.history.replaceState(null,document.title,url.toString());
+      openSubscriptionDialog();
+    }
+    async function loadOwnerBilling(){
+      const anonymousUser=!!(cloudUser?.is_anonymous||cloudUser?.user_metadata?.is_anonymous);
+      if(!cloudUser||anonymousUser){
+        cloudSubscription=null;cloudSubscriptionPlans=[];cloudPayments=[];cloudBillingError="";
+        return;
+      }
+      try{
+        const {error}=await supabaseClient.rpc("expire_owner_pending_geniuspay_payments");
+        if(error)throw error;
+      }catch(error){
+      }
+      const results=await Promise.allSettled([
+        supabaseClient.from("subscription_plans").select("code,name,monthly_price_fcfa,features").eq("active",true).order("monthly_price_fcfa"),
+        supabaseClient.rpc("get_owner_subscription"),
+        supabaseClient.from("payments").select("id,plan,amount_xof,currency,provider,status,checkout_url,created_at,paid_at,manual_review_required").in("provider",["saspay","geniuspay"]).order("created_at",{ascending:false}).limit(10),
+        supabaseClient.from("subscription_notifications").select("id,title,message,period_end,created_at").order("created_at",{ascending:false}).limit(5)
+      ]);
+      const errors=[];
+      const [plansOutcome,subscriptionOutcome,paymentsOutcome,notificationsOutcome]=results;
+      if(plansOutcome.status==="fulfilled"&&!plansOutcome.value.error){
+        cloudSubscriptionPlans=plansOutcome.value.data||[];
+      }else{
+        cloudSubscriptionPlans=[];
+        errors.push("Les offres sont momentanément indisponibles. Réessayez plus tard.");
+      }
+      if(subscriptionOutcome.status==="fulfilled"&&!subscriptionOutcome.value.error){
+        const data=subscriptionOutcome.value.data;
+        cloudSubscription=Array.isArray(data)?data[0]||null:data||null;
+      }else{
+        cloudSubscription=null;
+        errors.push("L’état de votre abonnement est momentanément indisponible. Réessayez plus tard.");
+      }
+      if(paymentsOutcome.status==="fulfilled"&&!paymentsOutcome.value.error){
+        cloudPayments=paymentsOutcome.value.data||[];
+      }else{
+        cloudPayments=[];
+        errors.push("L’historique des paiements est momentanément indisponible. Réessayez plus tard.");
+      }
+      if(notificationsOutcome.status==="fulfilled"&&!notificationsOutcome.value.error){
+        const periodEnd=cloudSubscription?.status==="trialing"
+          ?cloudSubscription.trial_ends_at
+          :cloudSubscription?.current_period_ends_at;
+        cloudSubscriptionNotifications=(notificationsOutcome.value.data||[])
+          .filter(notification=>periodEnd&&new Date(notification.period_end).getTime()===new Date(periodEnd).getTime());
+      }else{
+        cloudSubscriptionNotifications=[];
+      }
+      cloudBillingError=errors.join(" ");
     }
     async function loadCloudShops(){
       const [members,shops]=await Promise.all([
         loadAllPages(()=>supabaseClient.from("shop_members").select("shop_id,role").eq("user_id",cloudUser.id).order("shop_id").order("role"),"les accès de boutique"),
-        loadAllPages(()=>supabaseClient.from("shops").select("id,name,sector,location,phone,created_at").order("created_at",{ascending:true}).order("id",{ascending:true}),"les boutiques")
+        loadAllPages(()=>supabaseClient.from("shops").select("id,owner_id,name,sector,location,phone,created_at").order("created_at",{ascending:true}).order("id",{ascending:true}),"les boutiques")
       ]);
       const roles=new Map(members.map(m=>[m.shop_id,m.role]));
       cloudShops=(shops||[]).filter(s=>roles.has(s.id)).map(s=>({...s,role:roles.get(s.id)}));
       const anonymousUser=!!(cloudUser?.is_anonymous||cloudUser?.user_metadata?.is_anonymous);
       if(anonymousUser&&(cloudShops.length!==1||cloudShops[0].role!=="seller"))cloudShops=[];
+      if(!anonymousUser){
+        await loadOwnerBilling();
+        cloudShops=cloudShops.map(shop=>({...shop,isLockedByQuota:shopIsLockedByQuota(shop)}));
+      }else if(cloudShops.length===1){
+        const employeeShop=cloudShops[0];
+        try{
+          const {data,error}=await supabaseClient.rpc("get_owner_subscription_state",{p_owner_id:employeeShop.owner_id});
+          if(error)throw error;
+          cloudSubscription=Array.isArray(data)?data[0]||null:data||null;
+          const {data:locked,error:lockError}=await supabaseClient.rpc("shop_is_locked_by_subscription",{p_shop_id:employeeShop.id});
+          if(lockError)throw lockError;
+          employeeShop.isLockedByQuota=locked===true;
+        }catch(error){
+          cloudSubscription=null;
+          employeeShop.isLockedByQuota=true;
+        }
+      }
     }
     async function openCloudShop(shopId,restoreView=null){
       pendingCloudShopId=shopId;
@@ -1003,8 +1499,8 @@
         stopCloudShopRealtime();pendingCloudShopId=null;cloudActiveShop=null;cloudActiveRole="";
         const anonymousUser=!!(cloudUser?.is_anonymous||cloudUser?.user_metadata?.is_anonymous);
         if(anonymousUser&&selected?.role==="seller"){
-          try{const {error:signOutError}=await supabaseClient.auth.signOut();if(signOutError)console.error("Fermeture de la session employé impossible.",signOutError)}
-          catch(signOutError){console.error("Fermeture de la session employé impossible.",signOutError)}
+          try{await supabaseClient.auth.signOut()}
+          catch{}
           cloudUser=null;cloudShops=[];cloudLoginMode="employee";cloudViewMode="auth";
           cloudNotice="Impossible d’ouvrir votre boutique. Vérifiez votre connexion, puis réessayez.";
         }else cloudNotice=`Ouverture impossible : ${userFacingMessage(error.message,"Vérifiez votre connexion Internet, puis réessayez.")}`;
@@ -1032,7 +1528,7 @@
         if(error)throw error;
         await openCloudShop(shopId);
       }catch(error){
-        cloudNotice=`Import impossible : ${error.message||"vérifiez votre connexion."}`;cloudNoticeType="error";
+        cloudNotice=`Import impossible : ${userFacingMessage(error.message,"Vérifiez votre connexion, puis réessayez.")}`;cloudNoticeType="error";
       }finally{cloudLoading=false;cloudAction="";render()}
     }
     function leaveCloudWorkspace(){
@@ -1102,7 +1598,13 @@
     }
     function landingPage(){const hasShop=!!shop();const enterLabel=hasShop?"Reprendre ma boutique":"Essayer la démo";return `<div class="landing"><div class="landing-wrap"><header class="landing-header"><a class="landing-brand" href="#accueil" aria-label="Stokmo, accueil"><span class="brand-mark">S.</span><span><span class="landing-brand-name" style="display:block">stokmo</span><span class="landing-brand-note">La boutique, bien tenue.</span></span></a><nav class="landing-nav" aria-label="Navigation principale"><a href="#suivi">Ce que Stokmo suit</a><a href="#usage">Comment ça marche</a><button class="btn" data-start="enter">${enterLabel} <span aria-hidden="true">→</span></button></nav></header><main><section class="landing-hero" id="accueil"><div><div class="landing-kicker">Caisse et stock, pensés pour le terrain</div><h1>À la fermeture,<br>les comptes <span>tombent juste.</span></h1><p class="landing-lead">Ventes, stock et caisse réunis au même endroit. En FCFA, avec les paiements que vos clients utilisent déjà. Vous voyez ce qui est vendu, ce qui reste et ce qu’il faut recommander.</p><div class="landing-actions"><button class="btn btn-primary" data-start="enter">${enterLabel} <span aria-hidden="true">→</span></button><button class="btn" data-start="setup">Créer mon espace</button></div><div class="landing-trust"><span><i></i>MTN MoMo et Moov Money</span><span><i></i>Reçus à partager sur WhatsApp</span><span><i></i>Essayez sans compte</span></div></div><div class="landing-art" aria-label="Aperçu du tableau de bord Stokmo"><div class="landing-window"><div class="window-top"><div class="window-dots"><i></i><i></i><i></i></div><span class="window-title">Boutique Aïcha · tableau de bord</span><span class="window-live">Caisse ouverte</span></div><div class="window-content"><div class="window-label">EXEMPLE · CHIFFRE D’AFFAIRES DU JOUR</div><div class="window-number">186 500 <small>FCFA</small></div><div class="window-chart"><svg viewBox="0 0 360 100" preserveAspectRatio="none" aria-hidden="true"><path d="M4 79 C32 74 34 66 64 68 S106 84 130 61 S168 52 192 59 S227 37 248 46 S279 23 300 31 S335 17 356 11"/><circle cx="356" cy="11" r="3.5"/></svg></div><div class="window-days"><span>Lun.</span><span>Mar.</span><span>Mer.</span><span>Jeu.</span><span>Ven.</span><span>Sam.</span><span>Auj.</span></div><div class="window-bottom"><div class="window-mini"><small>Ventes passées</small><strong>12 tickets</strong></div><div class="window-mini"><small>Bénéfice net</small><strong>42 000 FCFA</strong></div></div><div class="window-stock"><span>Parfum Oud Royal · PAR-008</span><b>2 EN STOCK</b></div></div></div><div class="receipt-card"><div class="receipt-kicker">Reçu · paiement mobile</div><div class="receipt-number">REC-2026-014</div><div class="receipt-item"><span>Wax Hollandais × 2</span><span>20 000</span></div><div class="receipt-pay"><span>MTN MoMo</span><strong>PAYÉ</strong></div></div></div></section><div class="landing-strip"><div class="landing-strip-inner"><span class="landing-strip-label">Les paiements de tous les jours</span><div class="landing-payments"><span>Espèces / Cash</span><span>MTN MoMo</span><span>Moov Money</span><span>Carte</span><span>Crédit client</span></div></div></div><section class="landing-section" id="suivi"><div class="landing-section-head"><div class="landing-kicker">Une vue claire, du matin au soir</div><h2>Chaque vente change quelque chose.<br>Stokmo suit le mouvement.</h2><p>Le stock baisse quand vous encaissez. La caisse distingue le cash du mobile money. Les chiffres ne restent pas dans un cahier oublié sous le comptoir.</p></div><div class="landing-features"><article class="landing-feature"><div class="feature-index">01 / VENDRE</div><h3>Un ticket, et c’est enregistré.</h3><p>Ajoutez les articles, appliquez une remise, choisissez le moyen de paiement. Le reçu s’imprime ou part sur WhatsApp.</p></article><article class="landing-feature"><div class="feature-index">02 / SUIVRE</div><h3>Le stock se met à jour.</h3><p>Voyez les quantités restantes et repérez les références à recommander avant la rupture.</p></article><article class="landing-feature"><div class="feature-index">03 / FERMER</div><h3>Comptez. Comparez. Comprenez.</h3><p>Le fond de caisse et les ventes en espèces donnent le montant attendu. L’écart apparaît au moment de la clôture.</p></article></div></section><section class="landing-flow" id="usage"><div class="landing-wrap"><div class="landing-section flow-layout"><div class="landing-section-head"><div class="landing-kicker">Pas de formation à prévoir</div><h2>On ouvre la boutique. Puis on travaille.</h2><p>Vous pouvez essayer avec un jeu de données concret, ou démarrer avec vos propres références.</p><div class="landing-actions"><button class="btn btn-primary" data-start="setup">Créer mon espace <span aria-hidden="true">→</span></button></div></div><div class="flow-list"><div class="flow-row"><div class="flow-num">01</div><div><h3>Donnez un nom à votre boutique</h3><p>Choisissez votre activité et indiquez qui gère l’espace.</p></div></div><div class="flow-row"><div class="flow-num">02</div><div><h3>Ajoutez vos produits ou regardez l’exemple</h3><p>Perruque, téléphone, tissu : le jeu de démo reprend des références familières et des montants en FCFA.</p></div></div><div class="flow-row"><div class="flow-num">03</div><div><h3>Passez votre première vente</h3><p>Le ticket se calcule, la monnaie s’affiche et le stock suit automatiquement.</p></div></div></div></div></div></section><section class="landing-cta"><div class="landing-wrap landing-cta-inner"><div><h2>La prochaine vente peut être la première bien suivie.</h2><p>Essayez Stokmo avec une boutique de démonstration, sans rien installer.</p></div><button class="btn btn-primary" data-start="enter">${enterLabel} <span aria-hidden="true">→</span></button></div></section></main><footer class="landing-footer"><div class="landing-wrap landing-footer-inner"><span class="landing-footer-brand">stokmo</span><span>Un outil de caisse et de stock pour les boutiques d’ici.</span><span>Données de démonstration conservées dans ce navigateur.</span></div></footer></div>`}
     function pricingSection(){
-      return `<section class="pricing" id="gratuit"><div class="landing-wrap"><header class="pricing-head"><div class="landing-kicker">Un service pour tous</div><h2>Stokmo est gratuit et illimité.</h2><p>Aucun abonnement, aucune formule à choisir, aucune limite de boutiques ou d’employés.</p><button class="btn btn-primary" data-start="setup">Créer mon espace</button></header></div></section>`;
+      const plans=[
+        {code:"solo",name:"Solo",price:"5 000",badge:"1 boutique",features:["1 boutique maximum","Jusqu’à 2 codes employés par boutique","Toutes les fonctionnalités Stokmo"]},
+        {code:"croissance",name:"Croissance",price:"10 000",badge:"Jusqu’à 5 boutiques",features:["Jusqu’à 5 boutiques","Codes employés illimités par boutique","Toutes les fonctionnalités Stokmo"]},
+        {code:"reseau",name:"Réseau",price:"20 000",badge:"Jusqu’à 10 boutiques",features:["Jusqu’à 10 boutiques","Codes employés illimités par boutique","Toutes les fonctionnalités Stokmo"]}
+      ];
+      const selectedPlan=plans.find(plan=>plan.code===landingSelectedPlanCode)||plans[1];
+      return `<section class="pricing" id="gratuit"><div class="landing-wrap"><header class="pricing-head"><div class="landing-kicker">Essai gratuit de 30 jours · première boutique</div><h2>Choisissez votre formule Stokmo</h2><p>L’essai de 30 jours s’applique uniquement à la première boutique créée. Les limites de boutiques et de codes employés dépendent de la formule choisie.</p></header><div class="public-plan-grid">${plans.map(plan=>`<article class="public-plan-card"><input class="public-plan-input" id="public-plan-${plan.code}" type="radio" name="public-plan" value="${plan.code}" aria-label="Choisir la formule ${plan.name}" ${plan.code===selectedPlan.code?"checked":""}><label class="public-plan-card-content" for="public-plan-${plan.code}"><span class="public-plan-badge">${plan.badge}</span><h3>${plan.name}</h3><p class="public-plan-price">${plan.price} <span>XOF / mois</span></p><ul>${plan.features.map(feature=>`<li>${feature}</li>`).join("")}</ul></label><button class="btn btn-primary public-plan-action" type="button" data-plan-code="${plan.code}" aria-label="Créer mon espace avec la formule ${plan.name}">Créer mon espace</button></article>`).join("")}</div><p class="pricing-team-note">Les codes employés sont affectés à une boutique précise : chaque employé travaille uniquement dans sa boutique.</p></div></section>`;
     }
     function landingAudience(){
       const profiles=[
@@ -1119,9 +1621,9 @@
         ["Comment Stokmo gère-t-il les paiements MTN MoMo, Moov Money et les espèces ?","Lorsqu'un client paie, le vendeur choisit simplement le mode de règlement utilisé (espèces, MTN MoMo, Moov Money, carte ou vente à crédit). Stokmo sépare automatiquement l'argent liquide attendu dans votre tiroir des montants encaissés sur mobile ou à crédit, afin de faciliter le contrôle le soir."],
         ["Comment fonctionne le suivi de la caisse du matin au soir ?","À l'ouverture, le vendeur indique le fond de caisse de départ. Tout au long de la journée, les ventes en espèces s'y ajoutent. À la fermeture, il saisit le montant réellement compté dans le tiroir : Stokmo calcule le montant attendu et vous signale immédiatement s'il y a un écart."],
         ["Puis-je noter les ventes à crédit d'un client habitué ?","Oui. En sélectionnant l'option Crédit client lors de la vente, le stock baisse immédiatement, le montant n'est pas compté à tort dans les espèces du tiroir, et la dette reste enregistrée sur la fiche du client jusqu'à son règlement."],
-        ["Puis-je suivre plusieurs boutiques depuis un seul compte ?","Oui. Vous pouvez créer autant de boutiques que nécessaire. Chaque point de vente conserve son propre stock et sa propre caisse, tandis que vous gardez une vue d'ensemble sur l'activité de toutes vos boutiques depuis votre tableau de bord."],
+        ["Puis-je suivre plusieurs boutiques depuis un seul compte ?","Oui, dans la limite de votre formule : Solo comprend 1 boutique maximum, Croissance jusqu’à 5 boutiques et Réseau jusqu’à 10 boutiques. L’essai de 30 jours concerne uniquement la première boutique créée et ne recommence pas avec les suivantes. Chaque point de vente conserve son propre stock et sa propre caisse."],
         ["Le logiciel fonctionne-t-il sur téléphone et sur ordinateur ?","Oui. Stokmo s'utilise directement depuis le navigateur d'un smartphone, d'une tablette ou d'un ordinateur, sans installation compliquée ni formation préalable."],
-        ["Est-ce que Stokmo est gratuit ?","Oui. Toutes les fonctionnalités sont gratuites, sans plafond de boutiques ni d'employés."]
+        ["Combien coûte Stokmo après l’essai ?","Vous choisissez une formule mensuelle : Solo à 5 000 XOF, Croissance à 10 000 XOF ou Réseau à 20 000 XOF, avec les limites de boutiques et de codes employés indiquées dans les offres. L’essai gratuit de 30 jours commence à la création de la première boutique. Après expiration, l’espace est consultable en lecture seule jusqu’à un paiement confirmé."]
       ];
       return `<section class="landing-faq landing-section" id="faq" aria-labelledby="faq-title"><header class="landing-section-head faq-head"><div class="landing-kicker">QUESTIONS FRÉQUENTES</div><h2 id="faq-title">Tout ce qu'il faut savoir avant de commencer.</h2></header><div class="faq-list">${items.map(([question,answer],index)=>{const number=index+1;return `<article class="faq-item"><h3 class="faq-heading"><button class="faq-question" id="faq-question-${number}" type="button" aria-expanded="false" aria-controls="faq-answer-${number}"><span>${question}</span><span class="faq-icon" aria-hidden="true">+</span></button></h3><div class="faq-answer" id="faq-answer-${number}" role="region" aria-labelledby="faq-question-${number}" aria-hidden="true"><div class="faq-answer-inner"><p>${answer}</p></div></div></article>`}).join("")}</div></section>`;
     }
@@ -1137,9 +1639,13 @@
     function landingFooter(){
       const startLabel=shop()?"Reprendre ma boutique":"Se connecter";
       const startAction="enter";
-      return `<div class="landing-wrap"><div class="footer-main"><div class="footer-columns"><div class="footer-about-column"><a class="landing-footer-brand" href="#accueil" aria-label="Stokmo, accueil">stokmo</a><p class="footer-about">La caisse, le stock et les ventes de la boutique, réunis dans un outil simple à prendre en main.</p></div><div class="footer-column"><strong>Découvrir</strong><a href="#suivi">Fonctionnalités</a><a href="#usage">Comment ça marche</a><a href="#pour-qui">Pour qui ?</a><a href="#gratuit">Gratuit</a><a href="#faq">FAQ</a><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Politique de confidentialité</a></div><div class="footer-column"><strong>Commencer</strong><a href="#accueil" data-start="${startAction}">${startLabel}</a><a href="#accueil" data-start="demo">Essayer la démo</a><a href="#accueil" data-start="setup">Créer un espace</a></div></div></div><div class="footer-bottom"><div class="landing-footer-inner"><span>© ${new Date().getFullYear()} Stokmo — Gratuit, sans abonnement ni quota.</span><span>La démo reste sur cet appareil et ne se synchronise pas automatiquement.</span></div></div></div>`;
+      return `<div class="landing-wrap"><div class="footer-main"><div class="footer-columns"><div class="footer-about-column"><a class="landing-footer-brand" href="#accueil" aria-label="Stokmo, accueil">stokmo</a><p class="footer-about">La caisse, le stock et les ventes de la boutique, réunis dans un outil simple à prendre en main.</p></div><div class="footer-column"><strong>Découvrir</strong><a href="#suivi">Fonctionnalités</a><a href="#usage">Comment ça marche</a><a href="#pour-qui">Pour qui ?</a><a href="#gratuit">Offres</a><a href="#faq">FAQ</a><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Politique de confidentialité</a></div><div class="footer-column"><strong>Commencer</strong><a href="#accueil" data-start="${startAction}">${startLabel}</a><a href="#accueil" data-start="demo">Essayer la démo</a><a href="#accueil" data-start="setup">Créer un espace</a></div></div></div><div class="footer-bottom"><div class="landing-footer-inner"><span>© ${new Date().getFullYear()} Stokmo — essai 30 jours sur la première boutique.</span><span>La démo reste sur cet appareil et ne se synchronise pas automatiquement.</span></div></div></div>`;
     }
     function bindLanding(){
+      document.querySelectorAll('input[name="public-plan"]').forEach(input=>input.onchange=()=>{
+        landingSelectedPlanCode=input.value;
+        storePlanSelection(landingSelectedPlanCode);
+      });
       document.querySelectorAll('[data-start="enter"]').forEach(button=>button.onclick=e=>{
         e.preventDefault();
         if(shop()){db.currentShopId=shop().id;screen="app";view="dashboard";save()}
@@ -1150,6 +1656,13 @@
       document.querySelectorAll('[data-start="setup"]').forEach(button=>button.onclick=e=>{
         e.preventDefault();cloudLoginMode="owner";cloudAuthMode="signup";cloudNotice="";cloudSessionChecked=false;screen="cloud";render();
       });
+      document.querySelectorAll(".public-plan-action").forEach(button=>button.onclick=()=>{
+        landingSelectedPlanCode=button.dataset.planCode||landingSelectedPlanCode;
+        storePlanSelection(landingSelectedPlanCode);
+        const selectedInput=document.getElementById(`public-plan-${landingSelectedPlanCode}`);
+        if(selectedInput)selectedInput.checked=true;
+        cloudLoginMode="owner";cloudAuthMode="signup";cloudNotice="";cloudSessionChecked=false;screen="cloud";render();
+      });
     }
     function onboarding(){
       return `<main class="onboard"><aside class="onboard-aside"><div class="brand"><div class="brand-mark">S.</div><div><div class="brand-name">Stokmo</div><div class="brand-caption">La boutique, bien tenue.</div></div></div><div class="onboard-copy"><div class="eyebrow">DÉMO SUR CET APPAREIL</div><h1>Voyez comment ça marche.</h1><p>Essayez la caisse avec des exemples, ou ouvrez une démo vide pour ajouter vos propres produits.</p></div><div class="onboard-note">Cette démonstration reste sur cet appareil.</div></aside><section class="onboard-main"><form id="shop-form" class="onboard-card"><button class="site-link" id="onboarding-back" type="button">← Retour à l’accueil</button><h2>Préparer la démo</h2><p>Ces choix servent seulement à personnaliser cette démonstration.</p><div class="onboard-account-note"><strong>Pas besoin de compte ici.</strong> Pour vous connecter et retrouver vos boutiques en ligne, utilisez « Connexion boutique » avec votre adresse e-mail et votre mot de passe.</div><div class="form-group"><label class="field-label" for="shop-name">Nom de la boutique</label><input required class="field" id="shop-name" placeholder="Ex. Boutique Aïcha"></div><div class="form-group"><label class="field-label" for="shop-sector">Activité</label><select class="field" id="shop-sector"><option>Cosmétiques & mèches</option><option>Téléphonie</option><option>Prêt-à-porter</option><option>Alimentation</option><option value="__other">Autre activité</option></select></div><div class="form-group" id="onboard-other-sector-wrap" hidden><label class="field-label" for="onboard-other-sector">Précisez votre activité</label><input class="field" id="onboard-other-sector" maxlength="80" placeholder="Ex. Quincaillerie"></div><div class="field-label" style="margin-top:18px">Choisissez ce que vous voulez découvrir</div><div class="radio-options"><label class="radio-card"><input type="radio" name="seed" value="demo" checked><span><strong>Tester avec des exemples</strong><small>Des données fictives, pour essayer les écrans avant de commencer.</small><span class="choice-details">8 produits (dont Perruque Brésilienne et iPhone 13), 7 ventes, 2 clients et une caisse ouverte avec 20 000 FCFA.</span></span></label><label class="radio-card"><input type="radio" name="seed" value="empty"><span><strong>Ouvrir une démo vide</strong><small>Aucune donnée fictive. Vous verrez un tableau de bord vide.</small><span class="choice-details">Ajoutez vos produits au catalogue, puis passez une vente pour voir les chiffres apparaître.</span></span></label></div><button class="btn btn-primary" type="submit" style="width:100%;margin-top:18px;padding:11px">Ouvrir la démo <span aria-hidden="true">→</span></button></form></section></main>`;
@@ -1157,6 +1670,15 @@
     function teamView(){
       if(!cloudActiveShop||!isOwner())return `${pageHead("Équipe / Accès","La gestion de l’équipe est réservée au patron.")}`;
       const shopId=cloudActiveShop.id,loaded=cloudAccessLoadedForShop===shopId;
+      const currentPlan=cloudSubscriptionPlans.find(plan=>plan.code===cloudSubscription?.plan_code);
+      const employeeLimit=Number.isInteger(cloudSubscription?.max_employees_per_shop)
+        ?cloudSubscription.max_employees_per_shop
+        :currentPlan?.code==="solo"?2:null;
+      const employeeCount=loaded?cloudEmployeeAccesses.length:null;
+      const employeeLimitReached=Number.isInteger(employeeLimit)&&employeeCount!==null&&employeeCount>=employeeLimit;
+      const employeeQuota=Number.isInteger(employeeLimit)
+        ?`Codes employés pour cette boutique : ${employeeCount===null?"chargement…":`${employeeCount} / ${employeeLimit}`}.`
+        :"Codes employés illimités pour cette boutique avec cette formule.";
       const createdCredential=cloudCreatedEmployeeCredential?.shopId===shopId?cloudCreatedEmployeeCredential:null;
       let accessList="";
       if(cloudAccessLoadingForShop===shopId){
@@ -1171,7 +1693,7 @@
           return `<article class="cloud-employee-card"><div class="cloud-employee-details"><strong>${escapeHtml(access.username)}</strong><span>${escapeHtml(access.shop_name||cloudActiveShop.name)} · Employé</span></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-employee="${escapeHtml(access.username)}">Copier l’identifiant</button><button class="btn btn-sm btn-danger" type="button" data-revoke-employee-access="${accessId}">Révoquer</button></div><details class="cloud-employee-reset"><summary>Réinitialiser le mot de passe</summary><p class="cloud-employee-reset-note">Le mot de passe actuel n’est pas récupérable. Enregistrer un nouveau mot de passe déconnectera l’employé de sa boutique.</p><form class="cloud-employee-reset-form" data-reset-employee-access="${accessId}"><div><label class="field-label" for="${newPasswordId}">Nouveau mot de passe</label><div class="password-field"><input class="field" id="${newPasswordId}" name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${newPasswordId}" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div></div><div><label class="field-label" for="${confirmPasswordId}">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="${confirmPasswordId}" name="confirm_password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${confirmPasswordId}" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div></div><button class="btn btn-sm btn-primary" type="submit">Enregistrer le nouveau mot de passe</button></form></details></article>`;
         }).join("")}</div>`;
       }
-      return `${pageHead("Équipe / Accès","Créez un accès individuel pour chaque employé.")}<section class="card cloud-team-card"><section class="cloud-access-create-section"><h2>Créer un accès employé</h2><p class="cloud-muted">Chaque identifiant donne accès uniquement à « ${escapeHtml(cloudActiveShop.name)} ».</p><form class="cloud-access-form" id="cloud-employee-access-form"><label class="field-label" for="cloud-access-username">Nom d’utilisateur</label><input class="field" id="cloud-access-username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" placeholder="Ex. vendeur-calavi"><label class="field-label" for="cloud-access-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-access-password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="new-password" placeholder="10 à 128 caractères"><button class="password-toggle" id="cloud-access-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit">Créer l’accès</button></form></section><section class="cloud-employee-accesses"><h2>Accès employés</h2>${createdCredential?`<aside class="cloud-created-employee" role="status"><div><strong>Accès créé</strong><p>Copiez ces informations maintenant. Le mot de passe ne sera plus affiché après avoir quitté cet écran.</p></div><div class="cloud-created-employee-fields"><div><span>Identifiant</span><code>${escapeHtml(createdCredential.username)}</code></div><div><span>Mot de passe</span><code>${escapeHtml(createdCredential.password)}</code></div></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.username)}">Copier l’identifiant</button><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.password)}">Copier le mot de passe</button><button class="btn btn-sm" type="button" data-dismiss-created-credential>Masquer</button></div></aside>`:""}${accessList}</section></section>`;
+      return `${pageHead("Équipe / Accès","Créez un accès individuel pour chaque employé.")}<section class="card cloud-team-card"><section class="cloud-access-create-section"><h2>Créer un accès employé</h2><p class="cloud-muted">Chaque code est affecté à « ${escapeHtml(cloudActiveShop.name)} » : l’employé travaille uniquement dans cette boutique.</p><p class="cloud-access-quota">${escapeHtml(employeeQuota)}</p><form class="cloud-access-form" id="cloud-employee-access-form"><label class="field-label" for="cloud-access-username">Nom d’utilisateur</label><input class="field" id="cloud-access-username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" placeholder="Ex. vendeur-calavi"><label class="field-label" for="cloud-access-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-access-password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="new-password" placeholder="10 à 128 caractères"><button class="password-toggle" id="cloud-access-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit" ${employeeLimitReached?"disabled":""}>${employeeLimitReached?"Limite de codes atteinte":"Créer l’accès"}</button></form></section><section class="cloud-employee-accesses"><h2>Accès employés</h2>${createdCredential?`<aside class="cloud-created-employee" role="status"><div><strong>Accès créé</strong><p>Copiez ces informations maintenant. Le mot de passe ne sera plus affiché après avoir quitté cet écran.</p></div><div class="cloud-created-employee-fields"><div><span>Identifiant</span><code>${escapeHtml(createdCredential.username)}</code></div><div><span>Mot de passe</span><code>${escapeHtml(createdCredential.password)}</code></div></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.username)}">Copier l’identifiant</button><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.password)}">Copier le mot de passe</button><button class="btn btn-sm" type="button" data-dismiss-created-credential>Masquer</button></div></aside>`:""}${accessList}</section></section>`;
     }
     const navItems=[["dashboard","Tableau de bord","grid"],["pos","Caisse / Nouvelle vente","cart"],["products","Produits","box"],["purchases","Achats & fournisseurs","truck"],["cash","Gestion de caisse","cash"],["reports","Clients & rapports","chart"],["team","Équipe / Accès","users"]];
     function layout(){
@@ -1182,7 +1704,7 @@
       const signOutButton=cloudActiveShop?'<button class="btn btn-sm" id="app-signout" type="button">Se déconnecter</button>':"";
       return `<div class="app-shell"><aside class="sidebar" id="sidebar">
         <button class="brand brand-home" id="brand-home" type="button" aria-label="${cloudActiveShop?"Actualiser le tableau de bord":"Retour à l’accueil Stokmo"}"><span class="brand-mark">S.</span><span><span class="brand-name" style="display:block">Stokmo</span><span class="brand-caption">La boutique, bien tenue.</span></span></button>
-        ${shopControl}${cloudActiveShop&&isOwner()?'<button class="cloud-sidebar-link" id="cloud-shop-list">Mes boutiques</button>':""}
+        ${shopControl}${cloudActiveShop&&isOwner()?'<button class="cloud-sidebar-link" id="cloud-shop-list">Mes boutiques</button><button class="cloud-sidebar-link" id="cloud-subscription-manage">Offre & abonnement</button>':""}
         <div class="nav-label">Votre boutique</div><nav class="nav">${visibleNav.map(([id,label,ico])=>`<button class="nav-item ${view===id?"active":""}" data-view="${id}">${icon(ico)}<span>${label}</span></button>`).join("")}</nav>
         <div class="sidebar-bottom">${cloudActiveShop?"":'<button class="site-link sidebar-site-link" id="site-home">← Retour au site principal</button>'}<div class="side-note">Les ventes du jour et le stock sont à portée de main.</div><nav class="sidebar-legal-links" aria-label="Informations légales"><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Confidentialité</a></nav>${roleControl}</div>
       </aside><main class="main"><header class="topbar"><div style="display:flex;align-items:center;gap:12px"><button class="mobile-menu" id="mobile-menu" aria-label="Ouvrir le menu">☰</button><div class="crumb">${escapeHtml(currentShop.name)} <span style="padding:0 5px;color:#c3c1ba">/</span> <strong>${navItems.find(n=>n[0]===view)?.[1]||"Tableau de bord"}</strong></div></div><div class="top-right"><span class="today">${new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</span>${signOutButton}<div class="avatar" title="${escapeHtml(user().name)}">${escapeHtml((user().name||"S").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase())}</div></div></header><div class="content" id="view"></div></main></div>`;
@@ -1207,7 +1729,6 @@
           cloudCashSummaryLoadedForShop=shopId;
         }
       }catch(error){
-        console.error("Chargement de la caisse impossible.",error);
         if(cloudActiveShop?.id===shopId){cloudCashSummary=null;cloudCashSummaryLoadedForShop="";cloudCashSummaryErrorForShop=shopId}
       }finally{
         if(cloudCashSummaryLoadingForShop===shopId)cloudCashSummaryLoadingForShop="";
@@ -1239,7 +1760,6 @@
         );
         if(cloudActiveShop?.id===shopId){cloudCashHistory=history;cloudCashHistoryLoadedForShop=shopId}
       }catch(error){
-        console.error("Chargement de l’historique de caisse impossible.",error);
         if(cloudActiveShop?.id===shopId)cloudCashHistoryErrorForShop=shopId;
       }finally{
         if(cloudCashHistoryLoadingForShop===shopId)cloudCashHistoryLoadingForShop="";
@@ -1314,7 +1834,6 @@
         restorePosFormState(posState);
         const nextMain=document.querySelector(".main");if(nextMain)nextMain.scrollTop=scrollTop;
       }catch(error){
-        console.error("Actualisation de la boutique impossible.",error);
         if(view==="cash"||view==="pos")toast("Les données de la boutique n’ont pas pu être actualisées. Réessayez.");
       }finally{
         if(cloudRealtimeRefreshShopId===shopId){
@@ -1342,7 +1861,6 @@
           if(cloudRealtimePollTimer)window.clearInterval(cloudRealtimePollTimer);
           cloudRealtimePollTimer=null;
         }else if(["CHANNEL_ERROR","TIMED_OUT","CLOSED"].includes(status)){
-          console.error("Actualisation en direct indisponible; actualisation automatique de secours activée.",error);
           startCloudShopPolling(shopId);
         }
       });
@@ -1355,13 +1873,14 @@
     function salesTable(rows,withProfit){return `<div class="table-scroll"><table><thead><tr><th>Ticket</th><th>Heure / date</th><th>Vendeur</th><th>Client</th><th>Paiement</th><th>Total</th>${withProfit&&isOwner()?'<th>Bénéfice</th>':""}</tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><strong>${escapeHtml(s.number)}</strong></td><td>${dateLabel(s.date)}</td><td>${escapeHtml(s.seller||"—")}</td><td>${escapeHtml(s.customerName||"Client comptoir")}</td><td>${escapeHtml(s.payment)}</td><td class="num">${money(s.total)}</td>${withProfit&&isOwner()?`<td class="num" style="color:#168b40">${money(s.items.reduce((a,i)=>a+(i.price-i.cost)*i.qty,0)-s.discount)}</td>`:""}</tr>`).join(""):`<tr><td colspan="${withProfit&&isOwner()?7:6}"><div class="empty">Aucune vente enregistrée pour le moment.</div></td></tr>`}</tbody></table></div>`}
     function posView(){
       const available=products().filter(p=>p.stock>0&&(!posQuery||`${p.name} ${p.code}`.toLowerCase().includes(posQuery.toLowerCase())));
-      const pending=cloudActiveShop?readPendingCloudSale(cloudActiveShop.id):null,locked=!!pending;
+      const pending=cloudActiveShop?readPendingCloudSale(cloudActiveShop.id):null,readOnly=currentCloudShopReadOnly(),locked=!!pending||readOnly;
       const recoveryError=pendingSaleStorageErrorShopId===cloudActiveShop?.id?`<div class="pos-warning" role="alert">${escapeHtml(pendingSaleStorageError)}</div>`:"";
-      const pendingNotice=locked?'<div class="pos-warning" role="alert">La réponse de la dernière vente n’a pas été confirmée. Réessayez pour vérifier son résultat sans créer de doublon.</div>':"";
+      const pendingNotice=pending?'<div class="pos-warning" role="alert">La réponse de la dernière vente n’a pas été confirmée. Réessayez pour vérifier son résultat sans créer de doublon.</div>':"";
+      const readOnlyNotice=readOnly?'<div class="pos-warning" role="alert">Cette boutique est en lecture seule. Réactivez votre formule pour enregistrer de nouvelles ventes.</div>':"";
       const cashNotice=cashOpenPrompt&&!activeRegister()?'<div class="pos-warning" id="cash-open-warning" role="alert">La caisse est fermée. Ouvrez-la avant de valider un paiement en espèces. <button class="btn btn-sm" id="open-cash-from-pos" type="button">Ouvrir la caisse</button></div>':"";
-      return `${pageHead("Caisse","Choisissez les articles, vérifiez le ticket, puis encaissez.")}${recoveryError}${pendingNotice}${cashNotice}<div class="pos-layout"><section class="card section-card"><div class="toolbar"><input id="pos-search" class="search" value="${escapeHtml(posQuery)}" placeholder="Chercher un produit ou un code…" autocomplete="off" ${locked?"disabled":""}></div><div class="product-grid">${available.length?available.map(p=>`<button class="product-pick" data-add="${escapeHtml(p.id)}" ${locked?"disabled":""}><div class="pick-top"><span class="pick-icon">${escapeHtml(p.code.split("-")[0])}</span><span class="pick-stock">${p.stock} en stock</span></div><div><div class="pick-name">${escapeHtml(p.name)}</div><div class="pick-price num">${money(p.price)}</div></div></button>`).join(""):`<div class="empty" style="grid-column:1/-1">Aucun produit disponible avec cette recherche.</div>`}</div></section><section class="card ticket"><div class="ticket-body"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="ticket-title">Ticket en cours</h2><span class="ticket-count" id="ticket-count">${cart.reduce((a,i)=>a+i.qty,0)} article(s)</span></div><div class="ticket-items" id="ticket-items">${ticketLines()}</div><div class="field-row"><div class="form-group"><label class="field-label" for="discount">Remise (FCFA)</label><input id="discount" class="field num" type="number" min="0" step="100" value="0" ${locked?"disabled":""}></div><div class="form-group"><label class="field-label" for="payment">Paiement</label><select id="payment" class="field" ${locked?"disabled":""}><option>Espèces / Cash</option><option>MTN MoMo</option><option>Moov Money</option><option>Celtiis</option><option>Carte</option><option>Crédit client</option></select></div></div><div class="form-group"><label class="field-label" for="customer">Client (facultatif)</label><select id="customer" class="field" ${locked?"disabled":""}><option value="">Client comptoir</option>${customers().map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.phone?` · ${escapeHtml(c.phone)}`:""}</option>`).join("")}<option value="__new">＋ Ajouter un client</option></select></div><div id="new-customer-fields" style="display:none"><div class="field-row"><div class="form-group"><label class="field-label" for="new-customer-name">Nom</label><input class="field" id="new-customer-name" placeholder="Nom du client" ${locked?"disabled":""}></div><div class="form-group"><label class="field-label" for="new-customer-phone">Téléphone WhatsApp</label><input class="field" id="new-customer-phone" placeholder="229…" ${locked?"disabled":""}></div></div></div><div class="form-group"><label class="field-label" for="received">Montant reçu du client</label><input id="received" class="field num" type="number" min="0" step="500" placeholder="Saisir le montant reçu" ${locked?"disabled":""}></div><div class="change-box"><span>Monnaie à rendre</span><strong class="num" id="change-value">0 FCFA</strong></div><div class="ticket-total"><span>Total à payer</span><strong class="num" id="ticket-total">${money(0)}</strong></div><button class="btn btn-primary ticket-submit" id="checkout">${locked?"Réessayer l’enregistrement":"Valider la vente"}</button></div></section></div>`;
+      return `${pageHead("Caisse","Choisissez les articles, vérifiez le ticket, puis encaissez.")}${recoveryError}${readOnlyNotice}${pendingNotice}${cashNotice}<div class="pos-layout"><section class="card section-card"><div class="toolbar"><input id="pos-search" class="search" value="${escapeHtml(posQuery)}" placeholder="Chercher un produit ou un code…" autocomplete="off" ${pending?"disabled":""}></div><div class="product-grid">${available.length?available.map(p=>`<button class="product-pick" data-add="${escapeHtml(p.id)}" ${locked?"disabled":""}><div class="pick-top"><span class="pick-icon">${escapeHtml(p.code.split("-")[0])}</span><span class="pick-stock">${p.stock} en stock</span></div><div><div class="pick-name">${escapeHtml(p.name)}</div><div class="pick-price num">${money(p.price)}</div></div></button>`).join(""):`<div class="empty" style="grid-column:1/-1">Aucun produit disponible avec cette recherche.</div>`}</div></section><section class="card ticket"><div class="ticket-body"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="ticket-title">Ticket en cours</h2><span class="ticket-count" id="ticket-count">${cart.reduce((a,i)=>a+i.qty,0)} article(s)</span></div><div class="ticket-items" id="ticket-items">${ticketLines()}</div><div class="field-row"><div class="form-group"><label class="field-label" for="discount">Remise (FCFA)</label><input id="discount" class="field num" type="number" min="0" step="100" value="0" ${locked?"disabled":""}></div><div class="form-group"><label class="field-label" for="payment">Paiement</label><select id="payment" class="field" ${locked?"disabled":""}><option>Espèces / Cash</option><option>MTN MoMo</option><option>Moov Money</option><option>Celtiis</option><option>Carte</option><option>Crédit client</option></select></div></div><div class="form-group"><label class="field-label" for="customer">Client (facultatif)</label><select id="customer" class="field" ${locked?"disabled":""}><option value="">Client comptoir</option>${customers().map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.phone?` · ${escapeHtml(c.phone)}`:""}</option>`).join("")}<option value="__new">＋ Ajouter un client</option></select></div><div id="new-customer-fields" style="display:none"><div class="field-row"><div class="form-group"><label class="field-label" for="new-customer-name">Nom</label><input class="field" id="new-customer-name" placeholder="Nom du client" ${locked?"disabled":""}></div><div class="form-group"><label class="field-label" for="new-customer-phone">Téléphone WhatsApp</label><input class="field" id="new-customer-phone" placeholder="229…" ${locked?"disabled":""}></div></div></div><div class="form-group"><label class="field-label" for="received">Montant reçu du client</label><input id="received" class="field num" type="number" min="0" step="500" placeholder="Saisir le montant reçu" ${locked?"disabled":""}></div><div class="change-box"><span>Monnaie à rendre</span><strong class="num" id="change-value">0 FCFA</strong></div><div class="ticket-total"><span>Total à payer</span><strong class="num" id="ticket-total">${money(0)}</strong></div><button class="btn btn-primary ticket-submit" id="checkout" ${locked?"disabled":""}>${pending?"Réessayer l’enregistrement":readOnly?"Réactiver la formule":"Valider la vente"}</button></div></section></div>`;
     }
-    function ticketLines(){if(!cart.length)return `<div class="empty">Touchez un produit pour l’ajouter au ticket.</div>`;const locked=!!(cloudActiveShop&&readPendingCloudSale(cloudActiveShop.id));return cart.map(i=>{const p=products().find(x=>x.id===i.productId);return `<div class="ticket-line"><div><div class="line-name">${escapeHtml(p?.name||i.name)}</div><div class="line-detail">${money(p?.price||i.price)} · ${money((p?.price||i.price)*i.qty)}</div></div><div class="qty-control"><button data-qty="${escapeHtml(i.productId)}" data-delta="-1" aria-label="Retirer une unité" ${locked?"disabled":""}>−</button><span>${i.qty}</span><button data-qty="${escapeHtml(i.productId)}" data-delta="1" aria-label="Ajouter une unité" ${locked?"disabled":""}>+</button></div></div>`}).join("")}
+    function ticketLines(){if(!cart.length)return `<div class="empty">Touchez un produit pour l’ajouter au ticket.</div>`;const locked=!!(cloudActiveShop&&readPendingCloudSale(cloudActiveShop.id))||currentCloudShopReadOnly();return cart.map(i=>{const p=products().find(x=>x.id===i.productId);return `<div class="ticket-line"><div><div class="line-name">${escapeHtml(p?.name||i.name)}</div><div class="line-detail">${money(p?.price||i.price)} · ${money((p?.price||i.price)*i.qty)}</div></div><div class="qty-control"><button data-qty="${escapeHtml(i.productId)}" data-delta="-1" aria-label="Retirer une unité" ${locked?"disabled":""}>−</button><span>${i.qty}</span><button data-qty="${escapeHtml(i.productId)}" data-delta="1" aria-label="Ajouter une unité" ${locked?"disabled":""}>+</button></div></div>`}).join("")}
     function productsView(){
       const archived=productFilter==="Archivés";
       const list=allProducts().filter(p=>{
@@ -1451,6 +1970,8 @@
       if(shopListButton)shopListButton.onclick=()=>{
         cloudReturnShopId=cloudActiveShop.id;cloudViewMode="shops";leaveCloudWorkspace();screen="cloud";render();
       };
+      const subscriptionButton=document.getElementById("cloud-subscription-manage");
+      if(subscriptionButton)subscriptionButton.onclick=openSubscriptionDialog;
       document.getElementById("shop-switch").onclick=()=>{
         if(cloudActiveShop&&!isOwner())return;
         const old=document.querySelector(".shop-menu");
@@ -1584,6 +2105,7 @@
       const form=document.getElementById("cloud-employee-access-form");
       if(form)form.onsubmit=async e=>{
         e.preventDefault();if(cloudLoading)return;
+        if(currentCloudShopReadOnly()){toast("Réactivez votre formule pour gérer les accès employés.");return}
         const values=new FormData(form),username=String(values.get("username")).trim().toLowerCase(),password=String(values.get("password")),shopId=cloudActiveShop.id;
         const button=form.querySelector('button[type="submit"]');
         try{
@@ -1626,6 +2148,7 @@
       document.querySelectorAll("[data-edit-product]").forEach(button=>button.onclick=()=>openForm("edit-product",button.dataset.editProduct));
       document.querySelectorAll("[data-toggle-product-active]").forEach(button=>button.onclick=async()=>{
         if(!isOwner())return;
+        if(currentCloudShopReadOnly()){toast("Réactivez votre formule pour modifier les produits.");return}
         const product=allProducts().find(item=>item.id===button.dataset.toggleProductActive);
         if(!product)return;
         const activate=product.active===false;
@@ -1637,7 +2160,7 @@
               if(error)throw error;
               await refreshCloudWorkspace();
             });
-          }catch(error){toast(`${activate?"Réactivation":"Archivage"} impossible : ${error.message||"vérifiez votre connexion."}`);return}
+          }catch(error){toast(`${activate?"Réactivation":"Archivage"} impossible. ${userFacingMessage(error.message,"Réessayez plus tard.")}`);return}
         }else{
           product.active=activate;save();
         }
@@ -1701,6 +2224,10 @@
     }
     async function processCheckout(){
       const shopId=cloudActiveShop?.id;
+      if(currentCloudShopReadOnly()){
+        toast("Réactivez votre formule pour enregistrer de nouvelles ventes.");
+        return;
+      }
       if(shopId&&pendingSaleStorageErrorShopId===shopId){toast(pendingSaleStorageError);return}
       const pending=shopId?readPendingCloudSale(shopId):null;
       if(pending){
@@ -1720,11 +2247,11 @@
           if(currentReceipt)showReceipt(currentReceipt);
           toast(pendingSaleStorageErrorShopId===shopId?pendingSaleStorageError:"Vente enregistrée. Le stock est à jour.");
         }catch(error){
-          if(saleSaved){cart=[];render();toast(`Vente enregistrée, mais l’actualisation a échoué : ${error.message||"réessayez."}`)}
+          if(saleSaved){cart=[];render();toast("Vente enregistrée. Les données n’ont pas pu être actualisées ; rechargez la page pour vérifier le stock.")}
           else{
             if(error?.code)clearPendingCloudSale(shopId);
             render();
-            toast(error?.code?`Vente refusée : ${error.message||"vérifiez les données."}`:`Résultat incertain : ${error.message||"réessayez pour vérifier la vente sans la dupliquer."}`);
+            toast(error?.code?"Vente refusée. Vérifiez les informations, puis réessayez.":"Résultat incertain. Actualisez l’historique avant de réessayer afin d’éviter un doublon.");
           }
         }
         return;
@@ -1755,7 +2282,7 @@
               if(error)throw error;
               return data.id;
             });
-          }catch(error){toast(`Ajout du client impossible : ${error.message||"vérifiez votre connexion."}`);return}
+          }catch(error){toast(`Ajout du client impossible. ${userFacingMessage(error.message,"Vérifiez votre connexion, puis réessayez.")}`);return}
         }else{
           const customer={id:uid("cus"),shopId:shop().id,name:customerName,phone,createdAt:new Date().toISOString()};
           db.customers.push(customer);customerId=customer.id;
@@ -1777,7 +2304,7 @@
           p_amount_received:payment==="Crédit client"?0:received
         };
         try{savePendingCloudSale(cloudActiveShop.id,{key:payload.p_idempotency_key,payload})}
-        catch(error){console.error("Préparation de la reprise de vente impossible.",error);toast("La vente n’a pas été envoyée : le stockage de reprise est indisponible.");return}
+        catch{toast("La vente n’a pas été envoyée : le stockage de reprise est indisponible.");return}
         let saleId=null,saleSaved=false;
         try{
           await runCloudAction("saveSale",checkoutButton,"Enregistrement de la vente…",async()=>{
@@ -1793,11 +2320,11 @@
           if(currentReceipt)showReceipt(currentReceipt);
           toast(pendingSaleStorageErrorShopId===cloudActiveShop.id?pendingSaleStorageError:"Vente enregistrée. Le stock est à jour.");
         }catch(error){
-          if(saleSaved){cart=[];render();toast(`Vente enregistrée, mais l’actualisation a échoué : ${error.message||"réessayez."}`)}
+          if(saleSaved){cart=[];render();toast("Vente enregistrée. Les données n’ont pas pu être actualisées ; rechargez la page pour vérifier le stock.")}
           else{
             if(error?.code)clearPendingCloudSale(cloudActiveShop.id);
             render();
-            toast(error?.code?`Vente impossible : ${error.message||"vérifiez les données."}`:`Résultat incertain : ${error.message||"réessayez pour vérifier la vente sans la dupliquer."}`);
+            toast(error?.code?"Vente impossible. Vérifiez les informations, puis réessayez.":"Résultat incertain. Actualisez l’historique avant de réessayer afin d’éviter un doublon.");
           }
         }
         return;
@@ -1880,9 +2407,8 @@
                 register.counted=Number(amount);register.gap=difference;register.expected=Number(amount)-difference;
                 register.status="closed";register.closedAt=new Date().toISOString();
                 cloudCashSummaryLoadedForShop="";cloudCashHistoryLoadedForShop="";
-                try{await refreshCloudWorkspace()}catch(error){
-                  refreshError=error;
-                  console.error("Actualisation après clôture impossible.",error);
+                try{await refreshCloudWorkspace()                }catch(error){
+                    refreshError=true;
                 }
               });
               cashCountDraft="";cashCountDraftRegisterId="";
@@ -1908,6 +2434,10 @@
       if(cloudActiveShop&&isOwner())loadCashHistory();
     }
     function openForm(kind,productId=null){
+      if(currentCloudShopReadOnly()){
+        toast("Réactivez votre formule pour modifier cette boutique.");
+        return;
+      }
       const isProduct=kind==="add-product"||kind==="edit-product",isEdit=kind==="edit-product";
       const product=isEdit?allProducts().find(item=>item.id===productId):null;
       if(isEdit&&!product)return;
@@ -1940,7 +2470,7 @@
                 if(error)throw error;
                 await refreshCloudWorkspace();
               });
-            }catch(error){toast(`${isEdit?"Modification":"Ajout"} impossible : ${error.message||"vérifiez votre connexion."}`);return}
+            }catch(error){toast(`${isEdit?"Modification":"Ajout"} impossible. ${userFacingMessage(error.message,"Vérifiez votre connexion, puis réessayez.")}`);return}
           }else if(isEdit)Object.assign(product,{code,name,category,cost,price,threshold});
           else db.products.push({id:uid("prd"),shopId:shop().id,code,name,category,cost,price,stock,threshold,active:true});
         }else{
@@ -1954,7 +2484,7 @@
                 if(error)throw error;
                 await refreshCloudWorkspace();
               });
-            }catch(error){toast(`Arrivage impossible : ${error.message||"vérifiez votre connexion."}`);return}
+            }catch(error){toast(`Arrivage impossible. ${userFacingMessage(error.message,"Vérifiez votre connexion, puis réessayez.")}`);return}
           }else{
             const supplier=db.suppliers.find(item=>item.shopId===shop().id&&item.name.toLowerCase()===supplierName.toLowerCase());
             if(!supplier)db.suppliers.push({id:uid("sup"),shopId:shop().id,name:supplierName});
@@ -1992,9 +2522,43 @@
       event.preventDefault();
       openLegalDocument(legalLink.dataset.legal);
     });
-    const employeeAccessLink=new URLSearchParams(window.location.search).get("acces")==="employe";
-    const authCallback=new URLSearchParams(window.location.search).has("code")||window.location.hash.includes("access_token");
-    if(employeeAccessLink)cloudLoginMode="employee";
-    if(supabaseClient&&(authCallback||employeeAccessLink)){screen="cloud";cloudSessionChecked=false}
+    const searchParams=new URLSearchParams(window.location.search),hashParams=new URLSearchParams(window.location.hash.replace(/^#/,""));
+    const recoveryType=searchParams.get("type")==="recovery"||hashParams.get("type")==="recovery";
+    const recoveryError=["error","error_code","error_description"].some(key=>searchParams.has(key)||hashParams.has(key));
+    const expiredRecoveryCode=searchParams.get("error_code")==="otp_expired"||hashParams.get("error_code")==="otp_expired";
+    const recoveryCallback=recoveryType||expiredRecoveryCode;
+    const employeeAccessLink=searchParams.get("acces")==="employe";
+    const authCallback=searchParams.has("code")||window.location.hash.includes("access_token")||recoveryCallback;
+    if(recoveryCallback){
+      screen="cloud";cloudLoginMode="owner";cloudAuthMode="login";
+      cloudRecoveryMode=recoveryError||expiredRecoveryCode?"invalid":"pending";
+      cloudSessionChecked=recoveryError||expiredRecoveryCode;
+    }else if(employeeAccessLink)cloudLoginMode="employee";
+    if(supabaseClient&&(authCallback||employeeAccessLink)){screen="cloud";if(!recoveryError&&!expiredRecoveryCode)cloudSessionChecked=false}
+    if(supabaseClient){
+      supabaseClient.auth.onAuthStateChange((event,session)=>{
+        if(event!=="PASSWORD_RECOVERY")return;
+        cloudUser=session?.user||null;cloudRecoveryMode="update";cloudLoginMode="owner";cloudAuthMode="login";
+        cloudNotice="";cloudNoticeType="error";cloudSessionChecked=true;cloudViewMode="auth";screen="cloud";
+        finishCloudLoading(true);render();
+      });
+      if(cloudRecoveryMode==="pending"){
+        supabaseClient.auth.getSession().then(({data,error})=>{
+          if(cloudRecoveryMode!=="pending")return;
+          if(error){
+            cloudRecoveryMode=isInvalidRecoveryLinkError(error)?"invalid":"error";
+            cloudSessionChecked=true;
+          }else if(!data.session){
+            cloudRecoveryMode="invalid";cloudSessionChecked=true;
+          }else{
+            cloudUser=data.session.user;cloudRecoveryMode="update";cloudSessionChecked=true;
+          }
+          render();
+        }).catch(()=>{
+          if(cloudRecoveryMode!=="pending")return;
+          cloudRecoveryMode="error";cloudSessionChecked=true;render();
+        });
+      }
+    }
     render();
   })();

@@ -4,40 +4,105 @@
 
 - `index.html` : structure de la page et chargement des ressources.
 - `styles.css` : styles de la page d’accueil et de l’application.
-- `app.js` : navigation, caisse, catalogue, démonstration locale et accès Supabase.
-- `supabase-config.js` : URL du projet et clé publishable utilisée par le navigateur.
-- `supabase.sql` : schéma de base, accès aux boutiques et fonctions métier.
+- `app.js` : interface, caisse, catalogue, démonstration locale et accès Supabase.
+- `supabase-config.js` : URL Supabase et clé publishable, non secrète, utilisée par le navigateur.
+- `supabase.sql` : schéma, politiques, essais, offres, paiements et fonctions métier.
+- `supabase/functions/geniuspay-checkout/` : démarrage sécurisé du checkout GeniusPay en production.
+- `supabase/functions/geniuspay-webhook/` : vérification HMAC et confirmation serveur des paiements GeniusPay.
+- `supabase/migrations/` : migration incrémentale vers GeniusPay, sans réécriture de l’historique SasPay.
+- `supabase/functions/subscription-reminders/` : rappels d’échéance et envoi e-mail facultatif.
 
-## Démarrer
+## Offres
 
-Ouvrir `index.html` dans un navigateur connecté à Internet. Chart.js et le client Supabase sont chargés depuis jsDelivr avec des versions fixes et une vérification d’intégrité. **Se connecter** ouvre le parcours de connexion ; **Créer mon espace** mène à la création d’un compte en ligne, puis à la création de la boutique. L’inscription et la connexion utilisent une adresse e-mail et un mot de passe. Le service est gratuit, sans choix de formule ni quota.
+- **Solo** : 5 000 XOF par mois, une boutique maximum et deux codes employés maximum par boutique.
+- **Croissance** : 10 000 XOF par mois, jusqu’à cinq boutiques et des codes employés illimités par boutique.
+- **Réseau** : 20 000 XOF par mois, jusqu’à dix boutiques et des codes employés illimités par boutique.
 
-La démo conserve ses données dans `localStorage`. L’écran actif est mémorisé séparément dans chaque onglet : actualiser ou ouvrir un autre onglet ne remplace pas le parcours en cours. Les données de la démo restent partagées entre les onglets du même navigateur. Les comptes en ligne peuvent créer autant de boutiques et d’accès employés que nécessaire.
+Les mêmes fonctionnalités Stokmo sont disponibles pour toutes les formules ; les différences appliquées sont les limites de boutiques et de codes employés.
 
-## Préparer Supabase
+La première boutique créée par un gérant démarre un essai gratuit de 30 jours. Les boutiques supplémentaires ne recommencent pas l’essai. Les comptes existants sont migrés depuis la date de création de leur première boutique ; si cette date remonte à plus de 30 jours, leur espace devient consultable en lecture seule jusqu’à un paiement confirmé. Sauvegardez la base et vérifiez ces dates avant d’exécuter la migration en production.
 
-1. Activer l’authentification par e-mail pour les patrons et **Anonymous Sign-Ins** pour les employés dans **Authentication → Sign In / Providers**. Les employés n’ont pas besoin de créer un compte avec une adresse e-mail. Dans **Authentication → URL Configuration**, définir l’URL publique du site et l’autoriser dans **Redirect URLs**. Pour envoyer les confirmations, configurer un fournisseur SMTP dans **Authentication → SMTP Settings** et vérifier l’adresse ou le domaine d’expédition.
-2. Ouvrir **SQL Editor**, coller le contenu de `supabase.sql`, puis exécuter le script. Il recrée les fonctions RPC à jour et demande le rechargement du cache de schéma Supabase.
-3. Ouvrir le site, choisir **Créer mon espace**, puis créer un compte avec une adresse e-mail et un mot de passe. Aucun choix de formule n’est demandé. Un employé utilise **Accès employé** au lieu de créer un compte gérant. Selon les réglages Auth, il faudra confirmer l’adresse e-mail.
-4. Après connexion, ouvrir **Mes boutiques**, puis **Nouvelle boutique** pour créer un espace et renseigner son lieu et son téléphone. Le créateur en devient automatiquement le **Patron**, avec les accès de gestion ; le téléphone est repris sur les reçus. Il n’y a pas de plafond de boutiques ou d’employés. L’import des données locales est désactivé par défaut ; cochez-le uniquement pour transférer les produits, clients, ventes, arrivages et caisse de la démo. L’import ne modifie pas les données locales et ne peut être exécuté qu’une fois par boutique. Pour une boutique déjà créée, choisir **Importer les données locales** dans le sélecteur.
-5. Si le compte a une seule boutique, elle s’ouvre directement. Avec plusieurs boutiques, choisir **Ouvrir la boutique** ou utiliser **Mes boutiques** dans le menu latéral pour en changer. Le bouton **Se déconnecter** est disponible dans la barre supérieure.
-6. Dans **Équipe / Accès**, le patron crée un identifiant et un mot de passe pour chaque employé, sans plafond d’employés par boutique. Les identifiants sont uniques entre toutes les boutiques. Après la création, l’identifiant et le mot de passe sont affichés temporairement dans l’écran et ne sont conservés que dans la mémoire de l’onglet ; copiez-les et communiquez-les en privé. Le mot de passe ne peut pas être récupéré ensuite, car seul son hash est conservé. En cas d’oubli, le patron peut définir un nouveau mot de passe dans la fiche de l’employé ; cela déconnecte ses sessions actives. L’employé choisit **Accès employé** sur l’écran de connexion et arrive directement dans la boutique associée. Il ne voit ni **Mes boutiques**, ni le changement de boutique, ni **Achats & fournisseurs**, ni **Équipe / Accès**. Le patron peut révoquer l’accès ; la révocation retire immédiatement l’accès aux données en ligne.
-7. L’employé utilise **Gestion de caisse** pour ouvrir la caisse au début de son service, saisir le fond de départ, puis enregistrer le montant compté à la clôture. L’ouverture et la clôture enregistrent l’identifiant de l’employé. Les ventes en espèces nécessitent une caisse ouverte ; MTN MoMo, Moov Money, Celtiis, carte et crédit client sont comptabilisés séparément. Le patron consulte l’historique des journées, les employés concernés, les encaissements par moyen de paiement et l’écart de clôture. Les ventes, le stock, les clients et les caisses se synchronisent entre les appareils de la boutique via Supabase Realtime ; si Realtime est indisponible, l’application actualise automatiquement l’espace toutes les 15 secondes. Les coûts d’achat et les bénéfices restent réservés au patron.
-8. `supabase-config.js` contient la clé publishable, prévue pour l’usage navigateur. Ne jamais y placer une clé `service_role`.
-9. Les règles RLS limitent les boutiques aux membres. Les mots de passe employés sont stockés sous forme de hash et vérifiés côté serveur ; les tentatives de connexion sont limitées par identifiant. Chaque session employé est rattachée à une seule boutique. Les membres voient les tickets et l’activité de leur boutique ; les prix d’achat, les achats, l’équipe, l’historique complet de caisse et les bénéfices restent réservés au patron. Un employé ne peut pas créer de boutique. La fonction de réinitialisation du mot de passe est définie dans `supabase.sql` et n’est disponible qu’après l’exécution du script dans **SQL Editor**.
+L’abonnement est payé manuellement en GeniusPay, en XOF, pour 30 jours après confirmation. Il n’y a pas de prélèvement automatique. Une demande non confirmée après 15 minutes est annulée. Si GeniusPay confirme un succès après ce délai, l’abonnement reste inactif, le paiement est placé en vérification manuelle et un nouveau checkout est bloqué jusqu’à résolution.
 
-## Service gratuit et illimité
+## Mise en place Supabase et GeniusPay
 
-Le service ne comporte ni abonnement, ni formule à sélectionner, ni limite de boutiques ou d’employés. Exécuter `supabase.sql` dans le SQL Editor pour installer les fonctions et règles côté serveur. Les anciennes tables de formules et d’opérations de compte restent réservées à la migration et à la compatibilité des données ; elles ne sont pas utilisées par le parcours de l’application et aucun traitement de facturation n’est actif. Les moyens d’encaissement des ventes (espèces, mobile money, etc.) restent disponibles pour enregistrer les ventes des boutiques.
+1. Dans Supabase **Authentication → Sign In / Providers**, activer l’authentification par e-mail et **Anonymous Sign-Ins** pour les employés. Dans **Authentication → URL Configuration**, ajouter l’origine utilisée pour les tests locaux (par exemple `http://localhost:5000`) aux URLs autorisées. Le domaine public pourra être ajouté plus tard. Configurer un SMTP pour les courriels de confirmation si nécessaire.
+2. Sauvegarder la base. Pour une nouvelle installation, exécuter `supabase.sql` dans **SQL Editor**. Pour une installation existante, appliquer d’abord `supabase/migrations/20261112100000_geniuspay_pro_billing.sql` avec Supabase CLI (`supabase db push`) ou exécuter son contenu dans **SQL Editor**. Cette migration conserve les paiements et fonctions SasPay historiques, empêche de nouveaux checkouts SasPay et permet à leurs anciens webhooks de continuer à traiter les paiements déjà en cours. Les paiements GeniusPay restent protégés par les fonctions SQL et RLS.
+3. Activer l’extension `pg_cron`, puis exécuter [`supabase/pending-payments-expiry-cron.sql`](./supabase/pending-payments-expiry-cron.sql) dans **SQL Editor**. Le job annule chaque minute (`* * * * *`) les paiements GeniusPay ou SasPay en attente depuis plus de 15 minutes. Une fois les paiements SasPay déjà en cours expirés et traités, supprimer les anciennes Edge Functions `saspay-checkout` et `saspay-webhook` du projet.
+4. Pour les rappels, activer `pg_cron` et `pg_net`, enregistrer le secret interne `subscription-reminders-secret` dans **Database → Vault**, puis programmer l’appel quotidien ci-dessous dans **Integrations → Cron**. Le secret doit être le même que `SUBSCRIPTION_REMINDERS_SECRET` dans les secrets Edge; ne le mettez pas dans le dépôt.
 
-Supprimer également les fonctions Edge `create-checkout` et `payment-webhook` dans le tableau de bord Supabase si elles avaient déjà été déployées : retirer leurs fichiers du dépôt ne supprime pas les déploiements distants. Aucune configuration de prestataire de paiement n’est requise.
+   ```sql
+   select cron.schedule(
+     'subscription-reminders-daily',
+     '0 8 * * *',
+     $$
+     select net.http_post(
+       url := 'https://<PROJECT_REF>.supabase.co/functions/v1/subscription-reminders',
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'x-cron-secret', (
+           select decrypted_secret
+           from vault.decrypted_secrets
+           where name = 'subscription-reminders-secret'
+         )
+       ),
+       body := '{}'::jsonb
+     );
+     $$
+   );
+   ```
 
-Dans **Produits**, le patron peut modifier les références et archiver/réactiver un produit. L’archivage le masque de la caisse et des arrivages sans supprimer les lignes d’historique ; les suppressions directes de produits sont désactivées côté base. Les règlements en espèces exigent une caisse ouverte. La remise est plafonnée au sous-total et les ventes cloud réutilisent une clé de reprise après une réponse réseau incertaine. Les lectures cloud sont chargées par pages de 500 lignes.
+   Cette tâche crée des notifications dans l’application. Pour l’e-mail, configurer aussi `RESEND_API_KEY` et `RESEND_FROM_EMAIL`; sans ces deux paramètres, l’envoi e-mail est désactivé et les notifications dans l’application restent actives. Les messages e-mail échoués sont retentés au prochain passage.
+5. Dans GeniusPay, finaliser la validation du compte marchand et générer une clé secrète Live `sk_live_…`. Configurer le webhook Live avec le secret de signature `whsec_…`. L’API PRO utilise `https://api.geniuspay.ci/v2`; aucune clé Sandbox n’est acceptée par les Edge Functions de production.
+6. Dans Supabase **Edge Functions → Secrets**, ajouter `GENIUSPAY_SECRET_KEY`, `GENIUSPAY_API_BASE` (`https://api.geniuspay.ci/v2`), `GENIUSPAY_WEBHOOK_SECRET` (`whsec_…`), `APP_ORIGIN` et `SUBSCRIPTION_REMINDERS_SECRET`. `APP_ORIGIN` est l’origine HTTPS publique exacte du site, sans chemin. Les valeurs de `GENIUSPAY_SECRET_KEY` et `GENIUSPAY_WEBHOOK_SECRET` sont fournies par GeniusPay. Les variables Supabase `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` sont fournies à l’environnement Edge par Supabase. Ajouter `RESEND_API_KEY` et `RESEND_FROM_EMAIL` uniquement si les rappels par e-mail sont souhaités.
+7. Déployer les Edge Functions `geniuspay-checkout`, `geniuspay-webhook` et `subscription-reminders` avec Supabase CLI. `supabase/config.toml` active la vérification JWT du checkout et la désactive pour le webhook/rappels, qui vérifient respectivement la signature GeniusPay ou le secret interne.
+8. Dans GeniusPay **Intégration → Webhooks**, définir l’URL `https://xvhhdgkxmfdmoggwkpbv.supabase.co/functions/v1/geniuspay-webhook` et choisir les événements Live transaction.completed, transaction.failed, transaction.cancelled, transaction.pending et transaction.processing.
+9. Publier le site statique et vérifier que `supabase-config.js` contient uniquement l’URL du projet et la clé publishable. **Ne placez jamais** `GENIUSPAY_SECRET_KEY`, `GENIUSPAY_WEBHOOK_SECRET`, `SUBSCRIPTION_REMINDERS_SECRET`, une clé Resend ou `SUPABASE_SERVICE_ROLE_KEY` dans le code navigateur.
+10. Ouvrir **Créer mon espace**, puis créer la première boutique et sélectionner une offre. Le paiement peut ensuite être lancé depuis **Offre & abonnement**. Seul un paiement confirmé dans le délai active l’abonnement.
 
-La migration SQL transfère l’ancien identifiant partagé vers la nouvelle liste d’accès lorsqu’il existe. Les anciennes invitations par e-mail et les anciens rattachements employés non associés au nouveau système sont supprimés ; le patron devra recréer un accès individuel pour les employés concernés.
+### Test du parcours complet
 
-Si l’inscription affiche **Error sending confirmation email**, le problème vient de l’envoi du courriel d’authentification, pas de `supabase.sql`. Vérifier **Authentication → SMTP Settings**, l’adresse ou le domaine d’expédition, les journaux d’authentification et les limites d’envoi. Vérifier également dans **Authentication → Users** si le compte a été créé sans confirmation. Après correction du SMTP, renvoyer le courriel de confirmation ou réessayer l’inscription. Si l’e-mail de confirmation n’arrive pas, vérifier aussi les courriers indésirables et l’onglet Promotions. Un message « demande de renvoi envoyée » confirme que Supabase a accepté la demande, pas que le fournisseur l’a effectivement livrée.
+1. Dans un projet Supabase de test, créer un nouveau compte et sa première boutique. Vérifier que l’offre choisie est affichée et que l’essai commence à la création de la boutique.
+2. Créer une deuxième boutique avec le même compte. Vérifier que la date d’essai et l’offre ne sont pas réinitialisées.
+3. En production, choisir une formule payante, vérifier le montant en XOF sur le checkout hébergé GeniusPay puis terminer un paiement réel de faible montant.
+4. Dans Supabase **Edge Function Logs** et GeniusPay **Webhooks → Historique de livraison**, vérifier le webhook, la réponse HTTP réussie et l’absence de clés ou secrets dans les journaux. Vérifier dans l’application que le statut devient actif après actualisation.
+5. Tester également une transaction échouée ou annulée : l’abonnement ne doit pas être activé. Réexécuter/délivrer le même webhook : il ne doit pas prolonger deux fois l’abonnement.
+6. Utiliser `supabase/local-test.sql` dans une base locale pour vérifier l’expiration, l’idempotence et la vérification manuelle d’un succès tardif; ces cas ne déclenchent pas de vrai paiement GeniusPay.
+7. Dans un projet Supabase de test, vérifier qu’un compte dont l’essai est expiré peut consulter ses données, mais qu’une tentative d’écriture est refusée jusqu’à confirmation d’un paiement.
+8. Dans un projet de test, raccourcir `trial_ends_at` ou `current_period_ends_at` à une date passée. Vérifier que le gérant et ses employés voient les données en lecture seule et que l’API refuse les écritures avec `STOKMO_SUBSCRIPTION_EXPIRED`. Remettre ensuite une période future et vérifier que l’accès en écriture revient.
+9. Avec plusieurs boutiques dans un compte de test, passer à Solo. La boutique la plus ancienne reste modifiable; les autres affichent **Verrouillée (hors quota)** et leurs écritures échouent avec `STOKMO_SHOP_LOCKED_DOWNGRADE`. Le renouvellement ou le choix d’une formule adaptée restaure leur accès.
+10. Vérifier qu’aucun nouveau paiement n’est possible pendant l’essai ou l’abonnement lorsqu’il reste plus de 7 jours. Dans les 7 derniers jours, le choix d’une formule et le renouvellement redeviennent disponibles. Dans un compte de test proche de son échéance, exécuter manuellement `subscription-reminders` avec son secret et vérifier la déduplication des notifications.
 
-**Données :** la démonstration locale reste dans `localStorage`. Les boutiques en ligne utilisent Supabase pour le catalogue, les ventes, les clients, les arrivages et les sessions de caisse. Les ventes et les arrivages passent par des fonctions SQL transactionnelles pour éviter les écarts de stock. Une vente cloud conserve sa clé d’idempotence dans la session jusqu’à confirmation ou refus certain par le serveur. La caisse utilise des fonctions sécurisées et garde l’identifiant ainsi que le nom de la personne ayant ouvert ou clôturé chaque session.
+### Compte et test SQL local
 
-Après toute évolution du schéma, réexécuter `supabase.sql` dans le SQL Editor. La migration conserve les anciennes souscriptions comme données de compatibilité et désactive les échéances et plafonds. Le script ajoute idempotemment les tables de ventes, articles vendus, produits, clients, arrivages et caisses à la publication `supabase_realtime`. Il définit aussi les fonctions de création de boutique, de gestion des accès employés, d’import, de modification et d’archivage des produits, d’enregistrement idempotent des ventes, de gestion du stock et d’ouverture/clôture de caisse.
+Un script SQL seul ne peut pas créer proprement un utilisateur Supabase Auth avec un mot de passe de connexion : évitez d’insérer directement dans `auth.users`. Pour créer un compte local de test sans UUID à copier :
+
+1. Ouvrez Supabase Studio local (`http://127.0.0.1:54323`), puis **Authentication → Users → Add user**.
+2. Créez `stokmo.test@example.com` avec un mot de passe choisi par vous et confirmez l’adresse si l’interface le demande.
+3. Connectez-vous à Stokmo local avec ce compte et créez sa première boutique.
+4. Dans l’éditeur SQL local, ouvrez et exécutez [`supabase/local-test.sql`](./supabase/local-test.sql). Le script retrouve le compte par son adresse, crée si nécessaire une deuxième boutique, puis vérifie l’expiration, les quotas Solo, le verrouillage hors quota, le refus d’un paiement anticipé, l’idempotence du webhook et la mise en vérification d’un succès tardif.
+
+Le script utilise une transaction qui se termine par `ROLLBACK` : aucune modification de test n’est conservée. Exécutez-le uniquement sur votre base locale de test, jamais sur une base contenant des données réelles. Il ne simule pas un vrai paiement. Les Edge Functions livrées sont verrouillées sur GeniusPay Live; ne leur configurez pas de clé Sandbox.
+
+La migration `supabase/migrations/20261112100000_geniuspay_pro_billing.sql` conserve les données SasPay historiques et ajoute les fonctions GeniusPay idempotentes, le contrôle des montants/devise, la règle de renouvellement dans les 7 derniers jours et la vérification manuelle des succès tardifs.
+
+Pour traiter un succès GeniusPay tardif, un administrateur vérifie d’abord la transaction dans GeniusPay, puis consulte la file dans **SQL Editor** :
+
+```sql
+select payment_id, owner_id, provider_transaction_id, amount_xof, created_at
+from public.geniuspay_payment_reviews
+where review_status = 'open'
+order by created_at;
+```
+
+Après vérification, appeler `public.resolve_late_geniuspay_payment(payment_id, 'activated')` uniquement si le paiement est authentiquement réussi et n’a pas été remboursé. Après avoir effectué le remboursement dans GeniusPay, appeler la même fonction avec `'refunded'`. Tant que la vérification reste ouverte, le client voit l’avertissement et ne peut pas lancer un autre paiement.
+
+## Fonctionnement et données
+
+La démo conserve ses données dans `localStorage`; elle ne se synchronise pas avec le compte en ligne. Le choix de formule avant inscription est mémorisé temporairement dans `sessionStorage`, associé à l’adresse saisie, puis supprimé après la création de la première boutique ou la déconnexion. Aucun état d’abonnement réel n’est pris depuis le stockage du navigateur : il est relu depuis Supabase. Les boutiques en ligne utilisent Supabase et Realtime. Les lectures cloud sont paginées par lots de 500. Les ventes sont idempotentes, les remises sont plafonnées au sous-total, et la caisse conserve l’ouverture, la clôture et l’identité de l’employé.
+
+Les règles RLS limitent les boutiques à leurs membres. Les coûts d’achat, les achats, l’équipe, l’historique complet de caisse et les bénéfices restent réservés au patron. Les mots de passe employés sont stockés sous forme de hash et vérifiés côté serveur. Les modifications de facturation sont réservées aux fonctions SQL sécurisées et aux Edge Functions. Des triggers et des politiques restrictives vérifient l’état d’abonnement, les quotas et les boutiques hors quota; les lectures restent autorisées en mode lecture seule.
+
+Dans **Produits**, le patron peut modifier, archiver et réactiver un produit sans supprimer son historique. Les ventes en espèces nécessitent une caisse ouverte. Les arrivages et ventes passent par des fonctions SQL transactionnelles. L’import local reste optionnel et ne peut être effectué qu’une fois par boutique.
+
+Si l’inscription affiche **Error sending confirmation email**, vérifier **Authentication → SMTP Settings**, l’adresse/domaine d’expédition, les journaux d’authentification et les limites d’envoi. Un message de demande de renvoi signifie que Supabase a accepté la demande, pas que le courriel a été livré.

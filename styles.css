@@ -81,7 +81,7 @@ button:active {
   height:36px;
   display:grid;
   place-items:center;
-  background:var(--ink);
+  background:var(--orange);
   color:#fff;
   border-radius:12px;
   font-family:Manrope;
@@ -980,17 +980,47 @@ tbody tr:hover {
 .cloud-topbar-account {
   gap:16px
 }
-.cloud-topbar-account > div {
+.cloud-account-identity {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-width:0
+}
+.cloud-account-avatar {
+  width:34px;
+  height:34px;
+  flex:0 0 34px;
   display:grid;
-  gap:3px;
-  text-align:right;
-  font-size:11px
+  place-items:center;
+  border-radius:50%;
+  background:#f0eafe;
+  color:#6438c8;
+  font-size:12px;
+  font-weight:800
 }
-.cloud-topbar-account > div span {
-  color:var(--muted)
+.cloud-account-label {
+  max-width:190px;
+  overflow:hidden;
+  color:var(--ink);
+  font-size:12px;
+  font-weight:700;
+  text-overflow:ellipsis;
+  white-space:nowrap
 }
-.cloud-topbar-account > div strong {
-  font-size:12px
+.cloud-signout-button {
+  padding:9px 13px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:#fff;
+  color:var(--ink);
+  font:700 11px Manrope,sans-serif;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background .2s ease,border-color .2s ease
+}
+.cloud-signout-button:hover {
+  border-color:#d6c9f5;
+  background:#faf8ff
 }
 .cloud-footer {
   width:min(1200px,100%);
@@ -1250,6 +1280,24 @@ tbody tr:hover {
   font-size:12px;
   text-align:center
 }
+.cloud-forgot-password {
+  justify-self:end;
+  margin-top:-4px;
+  font-size:11px
+}
+.cloud-recovery-copy {
+  margin:8px 0 0;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.6
+}
+.cloud-recovery-back {
+  display:block;
+  margin:16px auto 0
+}
+.cloud-recovery-resend {
+  margin-top:16px
+}
 .cloud-employee-switch {
   display:flex;
   align-items:center;
@@ -1337,6 +1385,10 @@ tbody tr:hover {
   border-radius:14px;
   padding:20px;
   box-shadow:0 5px 18px rgba(26,26,26,.035)
+}
+.cloud-shop-locked {
+  border-color:#e4c9a1;
+  background:#fffaf1
 }
 .cloud-shop-heading {
   display:flex;
@@ -1427,6 +1479,12 @@ tbody tr:hover {
   margin:0 0 8px
 }
 .cloud-team-card .cloud-muted {margin:0 0 14px}
+.cloud-access-quota {
+  margin:0 0 12px;
+  color:var(--ink);
+  font-size:11px;
+  line-height:1.5
+}
 .cloud-access-form {
   display:grid;
   gap:10px;
@@ -1584,10 +1642,12 @@ tbody tr:hover {
   .cloud-page-connected {gap:12px;padding:0 12px}
   .cloud-auth-header {min-height:56px;gap:8px}
   .cloud-auth-header-action {gap:4px;font-size:11px}
-  .cloud-topbar {min-height:72px;align-items:flex-start;flex-direction:column;justify-content:center;gap:10px;padding:12px 4px}
-  .cloud-topbar-left,.cloud-topbar-account {width:100%;justify-content:space-between;gap:10px}
-  .cloud-topbar-account > div {margin-left:auto;text-align:right}
-  .cloud-brand {font-size:15px}
+  .cloud-topbar {min-height:62px;align-items:center;flex-direction:row;justify-content:space-between;gap:8px;padding:8px 0}
+  .cloud-topbar-left,.cloud-topbar-account {width:auto;justify-content:flex-start;gap:8px}
+  .cloud-topbar-account {flex:0 1 auto}
+  .cloud-account-label {max-width:88px;font-size:11px}
+  .cloud-signout-button {padding:8px 10px;font-size:10px}
+  .cloud-brand {font-size:14px}
   .cloud-card-wide {padding:20px 16px}
   .cloud-connected-heading {align-items:flex-start;flex-direction:column;gap:6px;margin-top:20px}
   .cloud-connected-heading h2 {font-size:21px}
@@ -1610,6 +1670,14 @@ tbody tr:hover {
   .legal-dialog {width:calc(100% - 20px);max-height:90vh;border-radius:14px}
   .legal-dialog-head {padding:18px 17px 14px}
   .legal-document-content {padding:6px 17px 22px;font-size:12px}
+}
+@media (max-width:380px) {
+  .cloud-topbar-account {gap:6px}
+  .cloud-account-label {display:none}
+  .cloud-account-avatar {width:30px;height:30px;flex-basis:30px}
+  .cloud-signout-button {padding:8px;font-size:9px}
+  .cloud-brand {gap:6px}
+  .cloud-brand .brand-mark {width:30px;height:30px}
 }
 .modal-backdrop {
   position:fixed;
@@ -3447,9 +3515,451 @@ to {
 .modal-body {
   padding:0!important
 }
+}
+
+.public-plan-grid {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-items:stretch;
+  gap:14px;
+  margin:26px auto 12px;
+  max-width:900px
+}
+.public-plan-card {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  height:100%;
+  min-height:270px;
+  padding:20px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:#fff;
+  transition:transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+  animation:pricing-card-enter .45s ease backwards
+}
+.public-plan-card:nth-child(2) {
+  animation-delay:.06s
+}
+.public-plan-card:nth-child(3) {
+  animation-delay:.12s
+}
+.public-plan-card:hover {
+  transform:translateY(-3px);
+  border-color:rgba(242,92,25,.5);
+  box-shadow:0 12px 28px rgba(20,20,19,.09)
+}
+.public-plan-card:has(.public-plan-input:checked) {
+  transform:translateY(-2px);
+  border-color:var(--orange);
+  box-shadow:0 0 0 1px var(--orange),0 12px 28px rgba(242,92,25,.1)
+}
+.public-plan-input {
+  position:absolute;
+  width:1px;
+  height:1px;
+  opacity:0
+}
+.public-plan-input:focus-visible+.public-plan-card-content {
+  outline:2px solid rgba(242,92,25,.45);
+  outline-offset:3px;
+  border-radius:8px
+}
+.public-plan-card-content {
+  display:flex;
+  flex:1;
+  flex-direction:column;
+  cursor:pointer
+}
+.public-plan-action {
+  width:100%;
+  min-height:40px;
+  margin-top:18px;
+  justify-content:center
+}
+@keyframes pricing-card-enter {
+  from {opacity:0;transform:translateY(12px)}
+  to {opacity:1;transform:translateY(0)}
+}
+.public-plan-badge {
+  align-self:flex-start;
+  margin-bottom:13px;
+  padding:5px 9px;
+  border-radius:999px;
+  background:#fff1e9;
+  color:#a7461d;
+  font-size:10px;
+  font-weight:700;
+  line-height:1.3
+}
+.public-plan-card h3 {
+  margin:0 0 10px;
+  font:700 15px Manrope,sans-serif
+}
+.public-plan-card p {
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.55
+}
+.public-plan-price {
+  color:var(--ink)!important;
+  font:800 21px Manrope,sans-serif
+}
+.public-plan-price span {
+  color:var(--muted);
+  font:500 11px "DM Sans",sans-serif
+}
+.public-plan-card ul {
+  display:grid;
+  gap:9px;
+  margin:2px 0 0;
+  padding:0;
+  list-style:none
+}
+.public-plan-card li {
+  position:relative;
+  padding-left:17px;
+  color:var(--muted);
+  font-size:11px;
+  line-height:1.5
+}
+.public-plan-card li:before {
+  position:absolute;
+  top:0;
+  left:0;
+  color:var(--orange);
+  content:"✓";
+  font-weight:800
+}
+.pricing-team-note {
+  max-width:760px;
+  margin:16px auto 8px;
+  color:var(--ink);
+  font-size:11px;
+  line-height:1.6
+}
+.subscription-plan-picker {
+  display:grid;
+  gap:10px;
+  margin:4px 0 10px
+}
+.subscription-plan-picker h3,.billing-history-section h3 {
+  margin:0;
+  font:700 14px Manrope,sans-serif
+}
+.subscription-plan-picker>p {
+  margin:0;
+  color:var(--muted);
+  font-size:11px;
+  line-height:1.5
+}
+.subscription-plan-grid {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-items:stretch;
+  gap:10px
+}
+.subscription-plan-option {
+  position:relative;
+  display:block;
+  min-width:0;
+  cursor:pointer
+}
+.subscription-plan-option input {
+  position:absolute;
+  width:1px;
+  height:1px;
+  opacity:0
+}
+.subscription-plan-content {
+  display:grid;
+  grid-template-rows:auto auto 1fr;
+  align-content:start;
+  gap:8px;
+  height:100%;
+  min-height:150px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:#fff
+}
+.subscription-plan-option input:checked+.subscription-plan-content {
+  border-color:var(--orange);
+  background:#fff8f4;
+  box-shadow:0 0 0 1px var(--orange)
+}
+.subscription-plan-option input:focus-visible+.subscription-plan-content {
+  outline:2px solid rgba(242,92,25,.45);
+  outline-offset:2px
+}
+.subscription-plan-option input:disabled+.subscription-plan-content {
+  cursor:not-allowed;
+  opacity:.75
+}
+.subscription-plan-content>strong {
+  font:700 12px Manrope,sans-serif
+}
+.subscription-plan-content>b {
+  font-size:12px
+}
+.subscription-plan-content>b small {
+  color:var(--muted);
+  font-size:10px;
+  font-weight:500
+}
+.subscription-plan-content>ul {
+  display:grid;
+  gap:5px;
+  margin:0;
+  padding:0;
+  list-style:none;
+  color:var(--muted);
+  font-size:10px;
+  line-height:1.4
+}
+.subscription-plan-content>ul li {
+  position:relative;
+  padding-left:13px
+}
+.subscription-plan-content>ul li:before {
+  position:absolute;
+  left:0;
+  color:var(--orange);
+  content:"•";
+  font-weight:800
+}
+.subscription-readonly-banner {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  margin:0 0 16px;
+  padding:14px 16px;
+  border:1px solid #f4c7b5;
+  border-radius:11px;
+  background:#fff5ef;
+  color:#713c25
+}
+.subscription-readonly-banner>div {
+  display:grid;
+  gap:4px
+}
+.subscription-readonly-banner strong {
+  font-size:12px
+}
+.subscription-readonly-banner span {
+  font-size:11px;
+  line-height:1.5
+}
+.subscription-readonly-banner.is-locked {
+  border-color:#e7d0a8;
+  background:#fffaf1;
+  color:#6b5125
+}
+.subscription-expiry-banner,.subscription-inapp-notice {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  margin:0 0 16px;
+  padding:14px 16px;
+  border:1px solid #e8d39e;
+  border-radius:11px;
+  background:#fff9e9;
+  color:#69521e
+}
+.subscription-expiry-banner>div,.subscription-inapp-notice>div {
+  display:grid;
+  gap:4px
+}
+.subscription-expiry-banner strong,.subscription-inapp-notice strong {
+  font-size:12px
+}
+.subscription-expiry-banner span,.subscription-inapp-notice span {
+  font-size:11px;
+  line-height:1.5
+}
+.subscription-expiry-banner.is-urgent {
+  border-color:#f1b6a7;
+  background:#fff2ee;
+  color:#783623
+}
+.subscription-dialog {
+  width:min(760px,calc(100% - 24px));
+  max-width:none;
+  max-height:90vh;
+  margin:auto;
+  padding:0;
+  overflow:auto;
+  border:1px solid var(--line);
+  border-radius:16px;
+  background:#fff;
+  color:var(--ink);
+  box-shadow:0 24px 80px rgba(0,0,0,.2)
+}
+.subscription-dialog::backdrop {
+  background:rgba(20,18,16,.55);
+  backdrop-filter:blur(3px)
+}
+.subscription-dialog-head {
+  position:sticky;
+  top:0;
+  z-index:1;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:16px;
+  padding:20px 24px 14px;
+  border-bottom:1px solid var(--line);
+  background:#fff
+}
+.subscription-dialog-head h2 {
+  margin:0;
+  font:800 22px/1.2 Manrope,sans-serif
+}
+.subscription-status-copy {
+  margin:16px 24px;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.6
+}
+.subscription-status-badge {
+  display:table;
+  margin:16px 24px 0;
+  padding:6px 10px;
+  border-radius:999px;
+  background:#f4f2ee;
+  color:#514d45;
+  font-size:11px;
+  font-weight:700
+}
+.subscription-dialog>.cloud-notice,.subscription-dialog>.subscription-plan-grid,
+.subscription-dialog>.billing-pending-note,.subscription-dialog>.billing-renewal-note,
+.subscription-dialog>.billing-review-note,
+.subscription-dialog>.subscription-dialog-actions,
+.subscription-dialog>.billing-history-section,.subscription-dialog>.billing-security-note {
+  margin-left:24px;
+  margin-right:24px
+}
+.subscription-dialog>.subscription-plan-grid {
+  margin-bottom:14px
+}
+.subscription-dialog-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  margin-top:14px;
+  margin-bottom:20px
+}
+.subscription-dialog .billing-payment-button:disabled {
+  cursor:not-allowed;
+  opacity:.55
+}
+.billing-pending-note {
+  color:#8a4c24;
+  font-size:11px;
+  line-height:1.5
+}
+.billing-review-note {
+  margin:12px 24px;
+  padding:12px;
+  border:1px solid #e8c98c;
+  border-radius:10px;
+  background:#fff8e8;
+  color:#744b0d;
+  font-size:12px;
+  line-height:1.6
+}
+.billing-renewal-note {
+  margin-top:16px;
+  margin-bottom:18px;
+  padding:12px;
+  border:1px solid #e8dfc7;
+  border-radius:10px;
+  background:#fbf8ef;
+  color:#66552d;
+  font-size:12px;
+  line-height:1.6
+}
+.billing-history-section {
+  padding-top:16px;
+  border-top:1px solid var(--line)
+}
+.billing-history {
+  display:grid;
+  margin:10px 0 0;
+  border:1px solid var(--line);
+  border-radius:10px;
+  overflow:hidden
+}
+.billing-history-row {
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 12px;
+  border-bottom:1px solid var(--line)
+}
+.billing-history-row:last-child {
+  border-bottom:0
+}
+.billing-history-row>span {
+  display:grid;
+  gap:4px;
+  font-size:11px
+}
+.billing-history-row>span:last-child {
+  text-align:right
+}
+.billing-history-row small {
+  color:var(--muted);
+  font-size:10px
+}
+.billing-status-paid {
+  color:#15803d!important
+}
+.billing-status-pending {
+  color:#a16207!important
+}
+.billing-status-review {
+  color:#a16207!important
+}
+.billing-status-failed,.billing-status-expired,.billing-status-cancelled {
+  color:#b91c1c!important
+}
+.billing-security-note {
+  padding:12px 0 18px;
+  color:var(--muted);
+  font-size:10px;
+  line-height:1.5
+}
+@media (max-width:760px) {
+  .public-plan-grid,.subscription-plan-grid {grid-template-columns:1fr}
+  .subscription-readonly-banner,.subscription-expiry-banner,.subscription-inapp-notice {align-items:flex-start;flex-direction:column}
+  .subscription-dialog-head {padding:17px}
+  .subscription-status-badge {margin:14px 17px 0}
+  .subscription-status-copy {margin:14px 17px}
+  .subscription-dialog>.cloud-notice,.subscription-dialog>.subscription-plan-grid,
+  .subscription-dialog>.billing-pending-note,.subscription-dialog>.billing-renewal-note,
+  .subscription-dialog>.billing-review-note,
+  .subscription-dialog>.subscription-dialog-actions,
+  .subscription-dialog>.billing-history-section,.subscription-dialog>.billing-security-note {
+    margin-left:17px;
+    margin-right:17px
+  }
+}
 .receipt {
   width:100%!important
 }
 
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .public-plan-card {
+    animation:none;
+    transition:none
+  }
+  .public-plan-card:hover,.public-plan-card:has(.public-plan-input:checked) {
+    transform:none
+  }
 }
 

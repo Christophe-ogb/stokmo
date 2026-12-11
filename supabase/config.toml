@@ -1,0 +1,8 @@
+[functions.geniuspay-checkout]
+verify_jwt = true
+
+[functions.geniuspay-webhook]
+verify_jwt = false
+
+[functions.subscription-reminders]
+verify_jwt = false
