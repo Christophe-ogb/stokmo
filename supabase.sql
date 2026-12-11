@@ -1572,8 +1572,8 @@ begin
   if v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' then
     raise exception 'L’identifiant doit contenir 3 à 32 lettres, chiffres, points, tirets ou tirets bas.';
   end if;
-  if p_password is null or char_length(p_password) < 10 or char_length(p_password) > 128 then
-    raise exception 'Le mot de passe doit contenir entre 10 et 128 caractères.';
+  if p_password is null or char_length(p_password) < 8 or char_length(p_password) > 128 then
+    raise exception 'Le mot de passe doit contenir entre 8 et 128 caractères.';
   end if;
 
   select plans.max_employees_per_shop into v_max_employees
@@ -1703,8 +1703,8 @@ begin
   if auth.uid() is null then
     raise exception 'Seul le patron peut modifier un mot de passe employé.';
   end if;
-  if p_password is null or char_length(p_password) < 10 or char_length(p_password) > 128 then
-    raise exception 'Le mot de passe doit contenir entre 10 et 128 caractères.';
+  if p_password is null or char_length(p_password) < 8 or char_length(p_password) > 128 then
+    raise exception 'Le mot de passe doit contenir entre 8 et 128 caractères.';
   end if;
 
   select credentials.shop_id, credentials.username

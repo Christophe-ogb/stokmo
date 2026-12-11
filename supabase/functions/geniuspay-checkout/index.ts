@@ -229,7 +229,7 @@ Deno.serve(async (request) => {
       });
     } catch {
       console.error("GeniusPay checkout request failed.");
-      return json({ error: "GeniusPay est temporairement indisponible. Vous pouvez réessayer dans un instant." }, 502, responseOrigin);
+      return json({ error: "Le service de paiement est temporairement indisponible. Vous pouvez réessayer dans un instant." }, 502, responseOrigin);
     }
 
     const providerBody = await providerResponse.json().catch(() => null);
@@ -241,7 +241,7 @@ Deno.serve(async (request) => {
           p_provider_status: `HTTP_${providerResponse.status}`,
         });
       }
-      return json({ error: "GeniusPay n’a pas pu préparer le paiement. Réessayez dans quelques instants." }, 502, responseOrigin);
+      return json({ error: "Le paiement n’a pas pu être préparé. Réessayez dans quelques instants." }, 502, responseOrigin);
     }
 
     const checkoutUrl = providerBody?.checkout_url;
@@ -256,7 +256,7 @@ Deno.serve(async (request) => {
       !safeCheckoutUrl(checkoutUrl)
     ) {
       console.error("GeniusPay returned an invalid checkout response.");
-      return json({ error: "GeniusPay n’a pas renvoyé un lien de paiement valide. Actualisez le statut avant de réessayer." }, 502, responseOrigin);
+      return json({ error: "Le lien de paiement reçu n’est pas valide. Actualisez le statut avant de réessayer." }, 502, responseOrigin);
     }
 
     const sessionSaved = await restRequest("rpc/set_geniuspay_checkout_session", serviceRoleKey, {

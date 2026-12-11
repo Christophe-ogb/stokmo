@@ -45,6 +45,30 @@
     const dateKey = value => {const date=value instanceof Date?value:new Date(value);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`};
     const todayISO = () => dateKey(new Date());
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    function ownerPasswordPolicyMessage(value){
+      if(value.length<8)return "Le mot de passe doit contenir au moins 8 caractères.";
+      if(value.length>128)return "Le mot de passe ne peut pas dépasser 128 caractères.";
+      if(!/\p{Lu}/u.test(value))return "Ajoutez au moins une majuscule (A–Z).";
+      if(!/[^\p{L}\p{N}\s]/u.test(value))return "Ajoutez au moins un caractère spécial, par exemple ! ou #.";
+      return "";
+    }
+    function generateEmployeePassword(){
+      const characterSets=["ABCDEFGHJKLMNPQRSTUVWXYZ","abcdefghijkmnpqrstuvwxyz","23456789","!@#$%&*+-_"];
+      const randomIndex=length=>{
+        const limit=Math.floor(0x100000000/length)*length;
+        const value=new Uint32Array(1);
+        do{window.crypto.getRandomValues(value)}while(value[0]>=limit);
+        return value[0]%length;
+      };
+      const characters=characterSets.map(set=>set[randomIndex(set.length)]);
+      const alphabet=characterSets.join("");
+      while(characters.length<12)characters.push(alphabet[randomIndex(alphabet.length)]);
+      for(let index=characters.length-1;index>0;index--){
+        const swapIndex=randomIndex(index+1);
+        [characters[index],characters[swapIndex]]=[characters[swapIndex],characters[index]];
+      }
+      return characters.join("");
+    }
     const uid = prefix => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
     function uuid(){
       if(window.crypto?.randomUUID)return window.crypto.randomUUID();
@@ -99,12 +123,12 @@
         content:`<h3>1. Objet du service</h3>
           <p>Stokmo est une application web de gestion de caisse, de stock, de ventes, d’achats, de fournisseurs et de clôture de caisse, destinée aux commerçants et aux gérants de points de vente.</p>
           <h3>2. Compte gérant et accès employés</h3>
-          <p>Le compte gérant est créé avec une adresse e-mail et un mot de passe d’au moins 8 caractères. Le gérant est responsable de la confidentialité de ses identifiants, de leur utilisation et des informations enregistrées dans son espace.</p>
+          <p>Le compte gérant est créé avec une adresse e-mail et un mot de passe de 8 à 128 caractères, comprenant au moins une majuscule et un caractère spécial (aucun chiffre n’est obligatoire). Le gérant est responsable de la confidentialité de ses identifiants, de leur utilisation et des informations enregistrées dans son espace.</p>
           <p>Le gérant peut créer des codes employés dans les limites de sa formule. Chaque code est rattaché à une boutique précise : l’employé travaille uniquement dans la boutique à laquelle son code est affecté. Le gérant demeure responsable de la gestion des accès, des actions effectuées dans son espace et des données qu’il saisit, notamment celles de ses employés et de ses clients.</p>
-          <h3>3. Essai, formules et abonnements</h3>
+          <h3>3. Essai gratuit, formules et paiements</h3>
           <p>La première boutique créée par le gérant bénéficie d’un essai gratuit de 30 jours. Cet essai ne recommence pas lors de la création d’autres boutiques. À l’issue de l’essai, l’espace passe en lecture seule jusqu’à l’activation d’une formule payante.</p>
-          <p>Les formules mensuelles sont Solo (5 000 XOF : 1 boutique et jusqu’à 2 codes employés par boutique), Croissance (10 000 XOF : jusqu’à 5 boutiques et des codes employés illimités par boutique) et Réseau (20 000 XOF : jusqu’à 10 boutiques et des codes employés illimités par boutique). Le paiement est effectué en XOF via GeniusPay. Aucune somme n’est débitée automatiquement : le gérant initie chaque paiement et choisit sa formule. La durée d’un abonnement payé est de 30 jours à compter de sa confirmation.</p>
-          <p>Le nombre de boutiques et de codes employés dépend de la formule choisie. Un abonnement actif permet de modifier les données des boutiques comprises dans les limites de cette formule.</p>
+          <p>Les formules mensuelles sont Solo (5 000 XOF : 1 boutique et jusqu’à 2 codes employés par boutique), Croissance (10 000 XOF : jusqu’à 5 boutiques et des codes employés illimités par boutique) et Réseau (20 000 XOF : jusqu’à 10 boutiques et des codes employés illimités par boutique). Le paiement est effectué en XOF via un prestataire de paiement. Aucune somme n’est débitée automatiquement : le gérant initie chaque paiement et choisit sa formule. Une formule payée est activée pendant 30 jours à compter de la confirmation du paiement.</p>
+          <p>Le nombre de boutiques et de codes employés dépend de la formule choisie. Une formule active permet de modifier les données des boutiques comprises dans ses limites.</p>
           <h3>4. Utilisation acceptable</h3>
           <p>L’utilisateur s’engage à fournir des informations exactes et à ne pas utiliser Stokmo à des fins frauduleuses, illégales ou susceptibles de compromettre la sécurité ou le fonctionnement du service.</p>
           <h3>5. Disponibilité et responsabilité</h3>
@@ -121,7 +145,7 @@
           <ul>
             <li><strong>Compte gérant :</strong> adresse e-mail et mot de passe.</li>
             <li><strong>Activité des boutiques :</strong> noms et informations des boutiques, accès employés, produits, stocks, ventes, achats, fournisseurs, clients et opérations de caisse.</li>
-            <li><strong>Abonnement :</strong> formule choisie, montant, devise, état et identifiants de transaction nécessaires à la facturation et à la prévention des doublons. GeniusPay reçoit les informations nécessaires au checkout.</li>
+            <li><strong>Abonnement :</strong> formule choisie, montant, devise, état et identifiants de transaction nécessaires à la facturation et à la prévention des doublons. Le prestataire de paiement reçoit les informations nécessaires au règlement.</li>
             <li><strong>Utilisation du service :</strong> informations nécessaires au fonctionnement du compte, à l’assistance et à la protection contre les utilisations abusives.</li>
           </ul>
           <p>Les mots de passe sont protégés et ne sont pas visibles par les autres utilisateurs. Les informations saisies dans une démonstration sans compte restent sur l’appareil utilisé et ne sont pas synchronisées avec un espace en ligne.</p>
@@ -232,7 +256,7 @@
       const text=String(message||"");
       if(text==="Votre mot de passe a bien été mis à jour.")return text;
       if(text==="Impossible de charger votre espace après la mise à jour. Actualisez la page pour réessayer.")return text;
-      if(/STOKMO_SUBSCRIPTION_EXPIRED/i.test(text))return "Votre abonnement a expiré. Vos données restent consultables, mais les modifications sont suspendues. Réactivez votre formule pour reprendre.";
+      if(/STOKMO_SUBSCRIPTION_EXPIRED/i.test(text))return "Votre formule a expiré. Vos données restent consultables, mais les modifications sont suspendues. Réactivez-la pour reprendre.";
       if(/STOKMO_RENEWAL_TOO_EARLY/i.test(text))return "Votre formule reste active. Le renouvellement sera disponible dans ses 7 derniers jours.";
       if(/STOKMO_PAYMENT_REVIEW_REQUIRED/i.test(text))return "Un paiement est en cours de vérification. N’effectuez pas un autre paiement avant le retour de l’assistance Stokmo.";
       if(/STOKMO_QUOTA_SHOPS_EXCEEDED/i.test(text))return "La limite de boutiques de votre formule est atteinte. Choisissez une formule supérieure pour continuer.";
@@ -257,6 +281,16 @@
       if(payment.manual_review_required)return "review";
       if(payment.status==="pending"&&Date.now()-new Date(payment.created_at).getTime()>=15*60*1000)return "cancelled";
       return payment.status;
+    }
+    function billingPaymentStatusLabel(status){
+      return ({
+        paid:"Confirmé",
+        pending:"En attente de confirmation",
+        review:"Vérification requise",
+        cancelled:"Annulé",
+        failed:"Échec du paiement",
+        expired:"Délai expiré"
+      })[status]||"Statut indisponible";
     }
     function billingRenewalBlocked(){
       const status=cloudSubscription?.status;
@@ -286,37 +320,40 @@
     }
     function subscriptionStatusBadge(){
       const pending=pendingBillingPayment();
-      if(pending&&!billingRenewalBlocked())return "Paiement en cours";
-      if(cloudSubscription?.status==="trialing")return `Essai gratuit · ${Math.max(0,Number(cloudSubscription.days_remaining)||0)} j restants`;
-      if(cloudSubscription?.status==="active")return `Formule ${subscriptionPlanName()} · Actif`;
-      if(cloudSubscription?.status==="expired")return "Abonnement expiré";
+      if(pending&&!billingRenewalBlocked())return "Paiement en attente";
+      if(cloudSubscription?.status==="trialing"){
+        const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
+        return `Essai gratuit · ${days} ${days===1?"jour restant":"jours restants"}`;
+      }
+      if(cloudSubscription?.status==="active")return `Formule ${subscriptionPlanName()} active`;
+      if(cloudSubscription?.status==="expired")return "Formule expirée";
       return "";
     }
     function subscriptionStatusCopy(){
       const pending=pendingBillingPayment();
-      if(pending&&!billingRenewalBlocked())return "En attente de confirmation de l’opérateur. Votre formule s’activera automatiquement dès réception du paiement.";
-      if(!cloudSubscription)return "L’essai gratuit de 30 jours commencera à la création de votre première boutique.";
+      if(pending&&!billingRenewalBlocked())return "Le paiement est en attente de confirmation. Votre formule sera activée dès que le paiement sera confirmé.";
+      if(!cloudSubscription)return "Votre essai gratuit de 30 jours débutera à la création de votre première boutique.";
       if(cloudSubscription.status==="trialing"){
         const end=cloudSubscription.trial_ends_at;
         const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
-        return `Essai gratuit en cours · ${days} jour(s) restant(s), jusqu’au ${dateLabel(end)}.`;
+        return `Essai gratuit en cours. Il vous reste ${days} ${days===1?"jour":"jours"}, jusqu’au ${dateLabel(end)}.`;
       }
       if(cloudSubscription.status==="active"){
         const end=cloudSubscription.current_period_ends_at;
         const days=Math.max(0,Number(cloudSubscription.days_remaining)||0);
-        return `Paiement confirmé. Votre formule ${subscriptionPlanName()} est active jusqu’au ${dateLabel(end)} (${days} jours restants).`;
+        return `Paiement confirmé. Votre formule ${subscriptionPlanName()} est active jusqu’au ${dateLabel(end)}. Il vous reste ${days} ${days===1?"jour":"jours"}.`;
       }
       if(cloudSubscription.status==="expired"){
         const end=cloudSubscription.trial_ends_at||cloudSubscription.current_period_ends_at;
-        return `Votre abonnement a expiré le ${dateLabel(end)}. Vos données sont conservées en lecture seule, mais les nouvelles ventes et modifications sont bloquées.`;
+        return `Votre formule a expiré le ${dateLabel(end)}. Vos données restent consultables, mais les nouvelles ventes et modifications sont suspendues.`;
       }
-      return "Choisissez une formule. Le paiement sera effectué en XOF via GeniusPay.";
+      return "Choisissez une formule et procédez au paiement en XOF. Votre formule sera activée après confirmation.";
     }
     function subscriptionLifecycleBanner(){
       if(!cloudActiveShop)return "";
       if(!cloudSubscription){
         const action=isOwner()?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Actualiser la formule</button>':"";
-        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Formule non vérifiée</strong><span>Les modifications sont temporairement suspendues jusqu’à la vérification de votre abonnement. Réessayez ou contactez le gérant.</span></div>${action}</aside>`;
+        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Formule non vérifiée</strong><span>Les modifications sont temporairement suspendues jusqu’à la vérification de votre formule. Réessayez ou contactez le gérant.</span></div>${action}</aside>`;
       }
       const owner=isOwner(),plan=subscriptionPlanName();
       const end=cloudSubscription.status==="trialing"
@@ -326,7 +363,7 @@
       if(cloudSubscription.status==="expired"){
         const date=end?dateLabel(end):"";
         const action=owner?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Réactiver ma formule</button>':"";
-        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Abonnement expiré</strong><span>Votre abonnement a expiré le ${escapeHtml(date)}. Vos données sont conservées en lecture seule, mais les nouvelles ventes et modifications sont bloquées.</span></div>${action}</aside>`;
+        return `<aside class="subscription-readonly-banner" role="alert"><div><strong>Formule expirée</strong><span>Votre formule a expiré le ${escapeHtml(date)}. Vos données restent consultables, mais les nouvelles ventes et modifications sont suspendues.</span></div>${action}</aside>`;
       }
       if(shopIsLockedByQuota(cloudActiveShop)){
         const action=owner?'<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">Choisir une formule supérieure</button>':"";
@@ -339,7 +376,7 @@
       const action=owner?`<button class="btn btn-primary btn-sm" id="subscription-banner-manage" type="button">${days<=1?"Payer maintenant":"Renouveler maintenant"}</button>`:"";
       if(days<=1){
         const when=expiry.toDateString()===new Date().toDateString()?"aujourd’hui":date;
-        return `<aside class="subscription-expiry-banner is-urgent" role="alert"><div><strong>Votre formule arrive à échéance</strong><span>Votre abonnement expire ${when} à ${time}. Sans renouvellement, l’ajout de ventes et de produits sera suspendu.</span></div>${action}</aside>`;
+        return `<aside class="subscription-expiry-banner is-urgent" role="alert"><div><strong>Votre formule arrive à échéance</strong><span>Votre formule expire ${when} à ${time}. Sans renouvellement, l’ajout de ventes et de produits sera suspendu.</span></div>${action}</aside>`;
       }
       if(days<=7){
         return `<aside class="subscription-expiry-banner" role="status"><div><strong>Échéance dans ${days} jours</strong><span>Votre formule ${escapeHtml(plan)} expire le ${escapeHtml(date)} (dans ${days} jours). Renouvelez maintenant pour éviter toute interruption de caisse.</span></div>${action}</aside>`;
@@ -796,7 +833,7 @@
       }else if(cloudRecoveryMode==="request"){
         panel=`<h1>Mot de passe oublié ?</h1><p class="cloud-recovery-copy">Saisissez l’adresse e-mail associée à votre espace Stokmo. Nous vous enverrons les instructions de réinitialisation si un compte y est associé.</p><form class="cloud-form" id="cloud-recovery-request-form"><label class="field-label" for="cloud-recovery-email">Adresse e-mail</label><input class="field" id="cloud-recovery-email" name="email" type="email" required autocomplete="email" value="${escapeHtml(cloudEmail)}"><button class="btn btn-primary" type="submit" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="sendPasswordRecovery"?"Envoi en cours…":"Envoyer le lien"}</button></form><button class="cloud-inline-link cloud-recovery-back" id="cloud-recovery-back" type="button">Retour à la connexion</button>`;
       }else if(cloudRecoveryMode==="update"){
-        panel=`<h1>Créer un nouveau mot de passe</h1><p class="cloud-recovery-copy">Choisissez un mot de passe d’au moins 8 caractères.</p><form class="cloud-form" id="cloud-recovery-update-form"><label class="field-label" for="cloud-recovery-password">Nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-password" name="password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-password-toggle" type="button" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div><label class="field-label" for="cloud-recovery-confirm">Confirmer le nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-confirm" name="confirm_password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-confirm-toggle" type="button" aria-label="Afficher la confirmation du nouveau mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="updatePassword"?"Mise à jour…":"Enregistrer le nouveau mot de passe"}</button></form>`;
+        panel=`<h1>Créer un nouveau mot de passe</h1><p class="cloud-recovery-copy">Choisissez un mot de passe de 8 à 128 caractères, avec au moins une majuscule et un caractère spécial (ex. ! ou #). Aucun chiffre n’est obligatoire.</p><form class="cloud-form" id="cloud-recovery-update-form"><label class="field-label" for="cloud-recovery-password">Nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-password-toggle" type="button" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div><label class="field-label" for="cloud-recovery-confirm">Confirmer le nouveau mot de passe</label><div class="password-field"><input class="field" id="cloud-recovery-confirm" name="confirm_password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"><button class="password-toggle" id="cloud-recovery-confirm-toggle" type="button" aria-label="Afficher la confirmation du nouveau mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit" ${cloudLoading?"disabled":""}>${cloudLoading&&cloudAction==="updatePassword"?"Mise à jour…":"Enregistrer le nouveau mot de passe"}</button></form>`;
       }else if(cloudRecoveryMode==="invalid"||cloudRecoveryMode==="error"){
         const recoveryProblem=cloudRecoveryMode==="invalid"
           ?"Ce lien de réinitialisation a expiré ou n’est plus valide. Veuillez faire une nouvelle demande."
@@ -808,7 +845,7 @@
         if(cloudLoginMode==="employee"){
           panel=`<form class="cloud-form" id="cloud-employee-auth-form">
             <label class="field-label" for="cloud-employee-username">Nom d’utilisateur</label><input class="field" id="cloud-employee-username" name="username" required minlength="3" maxlength="32" autocomplete="username" value="${escapeHtml(cloudEmployeeUsername)}">
-            <label class="field-label" for="cloud-employee-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-employee-password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="current-password"><button class="password-toggle" id="cloud-employee-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
+            <label class="field-label" for="cloud-employee-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-employee-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="current-password"><button class="password-toggle" id="cloud-employee-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
             <p class="cloud-password-rule">Code oublié ? Demandez au propriétaire de votre boutique de le réinitialiser depuis son espace équipe.</p>
             <button class="btn btn-primary" type="submit">Accéder à la boutique</button>
           </form>
@@ -816,10 +853,10 @@
         }else{
           panel=`<form class="cloud-form" id="cloud-auth-form">
             <label class="field-label" for="cloud-email">Adresse e-mail</label><input class="field" id="cloud-email" name="email" type="email" required autocomplete="email" value="${escapeHtml(cloudEmail)}">
-            <label class="field-label" for="cloud-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-password" name="password" type="password" minlength="8" required autocomplete="${cloudAuthMode==="signup"?"new-password":"current-password"}" ${cloudAuthMode==="signup"?'aria-describedby="cloud-password-rule"':""}><button class="password-toggle" id="cloud-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
+            <label class="field-label" for="cloud-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-password" name="password" type="password" minlength="8" ${cloudAuthMode==="signup"?'maxlength="128"':""} required autocomplete="${cloudAuthMode==="signup"?"new-password":"current-password"}" ${cloudAuthMode==="signup"?'aria-describedby="cloud-password-rule"':""}><button class="password-toggle" id="cloud-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div>
             ${cloudAuthMode==="login"?'<button class="cloud-inline-link cloud-forgot-password" id="cloud-forgot-password" type="button">Mot de passe oublié ?</button>':""}
-            ${cloudAuthMode==="signup"?'<p class="cloud-password-rule" id="cloud-password-rule">8 caractères minimum, au moins une majuscule et un caractère spécial (ex. ! ou #).</p>':""}
-            ${cloudAuthMode==="signup"?'<label class="field-label" for="cloud-password-confirm">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="cloud-password-confirm" name="confirm_password" type="password" minlength="8" required autocomplete="new-password"><button class="password-toggle" id="cloud-password-confirm-toggle" type="button" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div>':""}
+            ${cloudAuthMode==="signup"?'<p class="cloud-password-rule" id="cloud-password-rule">8 à 128 caractères, au moins une majuscule et un caractère spécial (ex. ! ou #). Aucun chiffre n’est obligatoire.</p>':""}
+            ${cloudAuthMode==="signup"?'<label class="field-label" for="cloud-password-confirm">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="cloud-password-confirm" name="confirm_password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"><button class="password-toggle" id="cloud-password-confirm-toggle" type="button" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div>':""}
             <button class="btn btn-primary" id="cloud-auth-submit" type="submit">${cloudAuthMode==="signup"?"Créer mon compte":"Se connecter"}</button>
             ${cloudAuthMode==="signup"?'<p class="cloud-legal-consent">En créant votre espace Stokmo, vous acceptez nos <a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a> et notre <a href="#politique-confidentialite" data-legal="privacy">Politique de confidentialité</a>. Un essai de 30 jours s’applique à votre première boutique.</p>':""}
           </form>
@@ -847,8 +884,8 @@
         const isFirstShop=ownerShopCount===0;
         const selectedPlanCode=cloudCreateDraft?.planCode||cloudSubscription?.plan_code||landingSelectedPlanCode;
         const planPicker=isFirstShop&&!cloudSubscription
-          ?`<section class="subscription-plan-picker"><h3>Choisissez votre formule Stokmo</h3><p>Votre essai gratuit de 30 jours concerne uniquement cette première boutique. Les codes employés sont affectés à une boutique précise : chaque employé travaille dans sa boutique.</p>${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:`<div class="subscription-plan-grid">${cloudSubscriptionPlans.map(plan=>subscriptionPlanOption(plan,selectedPlanCode,"first_shop_plan")).join("")}</div>`}</section>`
-          :`<section class="subscription-plan-picker"><h3>Formule du compte</h3><p>${cloudSubscription?`${escapeHtml(cloudSubscription.plan_name)} · ${cloudSubscription.status==="trialing"?"essai en cours":cloudSubscription.status==="active"?"abonnement actif":"abonnement expiré"}.`:"Votre formule est liée à la première boutique."} La création d’une boutique supplémentaire ne réinitialise pas l’essai de 30 jours.</p></section>`;
+          ?`<section class="subscription-plan-picker"><h3>Choisissez votre formule Stokmo</h3><p>L’essai gratuit de 30 jours s’applique uniquement à cette première boutique. Les codes employés sont affectés à une boutique précise : chaque employé travaille dans sa boutique.</p>${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:`<div class="subscription-plan-grid">${cloudSubscriptionPlans.map(plan=>subscriptionPlanOption(plan,selectedPlanCode,"first_shop_plan")).join("")}</div>`}</section>`
+          :`<section class="subscription-plan-picker"><h3>Formule du compte</h3><p>${cloudSubscription?`${escapeHtml(cloudSubscription.plan_name)} · ${cloudSubscription.status==="trialing"?"essai en cours":cloudSubscription.status==="active"?"formule active":"formule expirée"}.`:"Votre formule est liée à la première boutique."} La création d’une boutique supplémentaire ne réinitialise pas l’essai de 30 jours.</p></section>`;
         const createForm=`<div class="cloud-create-layout">
           <form class="cloud-create" id="cloud-create-form">
             <label class="field-label" for="cloud-shop-name">Nom de la boutique</label><input class="field" id="cloud-shop-name" name="name" required maxlength="120" placeholder="Ex. Boutique Aïcha">
@@ -905,10 +942,10 @@
           ?`<button class="btn btn-primary billing-payment-button" id="billing-payment-button" type="button">${pendingPayment.checkout_url?"Reprendre le paiement":"Réessayer la préparation du paiement"}${pendingPlan?` · ${escapeHtml(pendingPlan.name)}`:""}</button>`
           :`<button class="btn btn-primary billing-payment-button" id="billing-payment-button" type="button" ${selectedPlan?"":"disabled"}>${selectedPlan?`${cloudSubscription?.status==="active"?"Renouveler":"Payer"} ${escapeHtml(xofMoney(selectedPlan.monthly_price_fcfa))}`:"Offres indisponibles"}</button>`;
         const history=cloudPayments.length
-          ?`<div class="billing-history">${cloudPayments.map(payment=>{const status=billingPaymentStatus(payment);return `<div class="billing-history-row"><span><strong>${escapeHtml(payment.plan)}</strong><small>${dateLabel(payment.created_at)}</small></span><span><strong>${escapeHtml(xofMoney(payment.amount_xof))}</strong><small class="billing-status-${escapeHtml(status)}">${status==="paid"?"Payé":status==="pending"?"En attente":status==="review"?"Vérification requise":status==="cancelled"?"Annulé":status==="failed"?"Échec":"Expiré"}</small></span></div>`}).join("")}</div>`
-          :'<p class="cloud-muted">Aucun paiement GeniusPay enregistré.</p>';
+          ?`<div class="billing-history">${cloudPayments.map(payment=>{const status=billingPaymentStatus(payment);return `<div class="billing-history-row"><span><strong>${escapeHtml(payment.plan)}</strong><small>${dateLabel(payment.created_at)}</small></span><span><strong>${escapeHtml(xofMoney(payment.amount_xof))}</strong><small class="billing-status-${escapeHtml(status)}">${billingPaymentStatusLabel(status)}</small></span></div>`}).join("")}</div>`
+          :'<p class="cloud-muted">Aucun paiement enregistré.</p>';
         const statusBadge=subscriptionStatusBadge();
-        dialog.innerHTML=`<header class="subscription-dialog-head"><div><p class="cloud-summary-eyebrow">STOKMO · ABONNEMENT</p><h2 id="subscription-dialog-title">Votre formule</h2></div><button class="legal-dialog-close" id="subscription-dialog-close" type="button" aria-label="Fermer">×</button></header>${statusBadge?`<p class="subscription-status-badge">${escapeHtml(statusBadge)}</p>`:""}<p class="subscription-status-copy">${escapeHtml(subscriptionStatusCopy())}</p>${lateReviewPayment?'<p class="billing-review-note" role="alert">GeniusPay a confirmé un paiement après le délai de 15 minutes. Votre formule n’a pas été activée et ce paiement doit être vérifié. Ne payez pas à nouveau avant le retour de l’assistance Stokmo.</p>':""}${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:""}${renewalBlocked?`<p class="billing-renewal-note">${escapeHtml(billingRenewalMessage())}</p>`:`<div class="subscription-plan-grid">${planOptions}</div>`}${pendingPayment&&!renewalBlocked?'<p class="billing-pending-note">Vous avez 15 minutes pour terminer ce paiement. Passé ce délai, il sera annulé et vous pourrez réessayer.</p>':""}<div class="subscription-dialog-actions">${payButton}<button class="btn" id="billing-refresh" type="button">Actualiser le statut</button></div><section class="billing-history-section"><h3>Historique des paiements</h3>${history}</section>${renewalBlocked?"":'<p class="billing-security-note">Après confirmation de votre paiement, votre formule sera activée.</p>'}`;
+        dialog.innerHTML=`<header class="subscription-dialog-head"><div><p class="cloud-summary-eyebrow">STOKMO · FORMULE & PAIEMENTS</p><h2 id="subscription-dialog-title">Votre formule</h2></div><button class="legal-dialog-close" id="subscription-dialog-close" type="button" aria-label="Fermer">×</button></header>${statusBadge?`<p class="subscription-status-badge">${escapeHtml(statusBadge)}</p>`:""}<p class="subscription-status-copy">${escapeHtml(subscriptionStatusCopy())}</p>${lateReviewPayment?'<p class="billing-review-note" role="alert">Un paiement a été confirmé après le délai de 15 minutes. Votre formule n’a pas été activée et ce paiement doit être vérifié. N’effectuez pas un autre paiement avant le retour de l’assistance Stokmo.</p>':""}${cloudBillingError?`<p class="cloud-notice" role="alert">${escapeHtml(cloudBillingError)}</p>`:""}${renewalBlocked?`<p class="billing-renewal-note">${escapeHtml(billingRenewalMessage())}</p>`:`<div class="subscription-plan-grid">${planOptions}</div>`}${pendingPayment&&!renewalBlocked?'<p class="billing-pending-note">Vous avez 15 minutes pour terminer ce paiement. Passé ce délai, il sera annulé et vous pourrez réessayer.</p>':""}<div class="subscription-dialog-actions">${payButton}<button class="btn" id="billing-refresh" type="button">Actualiser le statut</button></div><section class="billing-history-section"><h3>Historique des paiements</h3>${history}</section>${renewalBlocked?"":'<p class="billing-security-note">Après confirmation de votre paiement, votre formule sera activée.</p>'}`;
         dialog.querySelector("#subscription-dialog-close").onclick=()=>dialog.close();
         dialog.querySelector("#billing-refresh").onclick=async event=>{
           const button=event.currentTarget;
@@ -940,7 +977,7 @@
     }
     async function startGeniusPayCheckout(planCode,button){
       try{
-        const checkout=await runCloudAction("billing",button,"Préparation du paiement GeniusPay…",async()=>{
+        const checkout=await runCloudAction("billing",button,"Préparation du paiement…",async()=>{
           const {data,error}=await supabaseClient.functions.invoke("geniuspay-checkout",{body:{plan_code:planCode}});
           if(error){
             let message=error.message;
@@ -950,7 +987,7 @@
             }
             throw new Error(message);
           }
-          if(!checkoutUrlIsSafe(data?.checkout_url))throw new Error("GeniusPay n’a pas renvoyé un lien de paiement valide.");
+          if(!checkoutUrlIsSafe(data?.checkout_url))throw new Error("Le lien de paiement reçu n’est pas valide.");
           return data;
         });
         window.location.assign(checkout.checkout_url);
@@ -1023,24 +1060,25 @@
       bindToggle(confirmInput,document.getElementById("cloud-recovery-confirm-toggle"),"la confirmation du nouveau mot de passe");
       const updateForm=document.getElementById("cloud-recovery-update-form");
       if(!updateForm)return;
+      const validateRecoveryPassword=()=>{
+        const message=ownerPasswordPolicyMessage(passwordInput.value);
+        passwordInput.setCustomValidity(message);
+        if(message)passwordInput.setAttribute("aria-invalid","true");
+        else passwordInput.removeAttribute("aria-invalid");
+      };
       const validateMatch=()=>{
         const mismatch=confirmInput.value!==""&&confirmInput.value!==passwordInput.value;
         confirmInput.setCustomValidity(mismatch?"Les mots de passe ne correspondent pas.":"");
         if(mismatch)confirmInput.setAttribute("aria-invalid","true");
         else confirmInput.removeAttribute("aria-invalid");
       };
-      passwordInput.addEventListener("input",validateMatch);
+      passwordInput.addEventListener("input",()=>{validateRecoveryPassword();validateMatch()});
       confirmInput.addEventListener("input",validateMatch);
       updateForm.onsubmit=async event=>{
         event.preventDefault();
         if(cloudLoading)return;
         const password=passwordInput.value;
-        if(password.length<8){
-          passwordInput.setCustomValidity("Le mot de passe doit contenir au moins 8 caractères.");
-          passwordInput.reportValidity();
-          return;
-        }
-        passwordInput.setCustomValidity("");
+        validateRecoveryPassword();
         validateMatch();
         if(!updateForm.reportValidity())return;
         startCloudLoading("updatePassword");cloudNotice="";cloudNoticeType="error";render();
@@ -1164,15 +1202,9 @@
         bindAuthPasswordToggle("cloud-password","cloud-password-toggle","le mot de passe");
         bindAuthPasswordToggle("cloud-password-confirm","cloud-password-confirm-toggle","la confirmation du mot de passe");
         const passwordInput=document.getElementById("cloud-password"),confirmPasswordInput=document.getElementById("cloud-password-confirm");
-        const passwordPolicyMessage=value=>{
-          if(value.length<8)return "Le mot de passe doit contenir au moins 8 caractères.";
-          if(!/\p{Lu}/u.test(value))return "Ajoutez au moins une majuscule (A–Z).";
-          if(!/[^\p{L}\p{N}\s]/u.test(value))return "Ajoutez au moins un caractère spécial, par exemple ! ou #.";
-          return "";
-        };
         const validatePasswordStrength=()=>{
           if(!confirmPasswordInput)return;
-          const message=passwordInput.value?passwordPolicyMessage(passwordInput.value):"";
+          const message=passwordInput.value?ownerPasswordPolicyMessage(passwordInput.value):"";
           passwordInput.setCustomValidity(message);
           if(message)passwordInput.setAttribute("aria-invalid","true");
           else passwordInput.removeAttribute("aria-invalid");
@@ -1424,7 +1456,7 @@
         cloudSubscription=Array.isArray(data)?data[0]||null:data||null;
       }else{
         cloudSubscription=null;
-        errors.push("L’état de votre abonnement est momentanément indisponible. Réessayez plus tard.");
+        errors.push("Le statut de votre formule est momentanément indisponible. Réessayez plus tard.");
       }
       if(paymentsOutcome.status==="fulfilled"&&!paymentsOutcome.value.error){
         cloudPayments=paymentsOutcome.value.data||[];
@@ -1677,8 +1709,8 @@
       const employeeCount=loaded?cloudEmployeeAccesses.length:null;
       const employeeLimitReached=Number.isInteger(employeeLimit)&&employeeCount!==null&&employeeCount>=employeeLimit;
       const employeeQuota=Number.isInteger(employeeLimit)
-        ?`Codes employés pour cette boutique : ${employeeCount===null?"chargement…":`${employeeCount} / ${employeeLimit}`}.`
-        :"Codes employés illimités pour cette boutique avec cette formule.";
+        ?`Accès employés pour la boutique active : ${employeeCount===null?"chargement…":`${employeeCount} / ${employeeLimit}`}.`
+        :"Accès employés illimités pour cette boutique avec cette formule.";
       const createdCredential=cloudCreatedEmployeeCredential?.shopId===shopId?cloudCreatedEmployeeCredential:null;
       let accessList="";
       if(cloudAccessLoadingForShop===shopId){
@@ -1690,10 +1722,10 @@
       }else if(loaded){
         accessList=`<div class="cloud-employee-list">${cloudEmployeeAccesses.map(access=>{
           const accessId=escapeHtml(access.id),newPasswordId=`employee-new-password-${accessId}`,confirmPasswordId=`employee-confirm-password-${accessId}`;
-          return `<article class="cloud-employee-card"><div class="cloud-employee-details"><strong>${escapeHtml(access.username)}</strong><span>${escapeHtml(access.shop_name||cloudActiveShop.name)} · Employé</span></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-employee="${escapeHtml(access.username)}">Copier l’identifiant</button><button class="btn btn-sm btn-danger" type="button" data-revoke-employee-access="${accessId}">Révoquer</button></div><details class="cloud-employee-reset"><summary>Réinitialiser le mot de passe</summary><p class="cloud-employee-reset-note">Le mot de passe actuel n’est pas récupérable. Enregistrer un nouveau mot de passe déconnectera l’employé de sa boutique.</p><form class="cloud-employee-reset-form" data-reset-employee-access="${accessId}"><div><label class="field-label" for="${newPasswordId}">Nouveau mot de passe</label><div class="password-field"><input class="field" id="${newPasswordId}" name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${newPasswordId}" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div></div><div><label class="field-label" for="${confirmPasswordId}">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="${confirmPasswordId}" name="confirm_password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${confirmPasswordId}" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div></div><button class="btn btn-sm btn-primary" type="submit">Enregistrer le nouveau mot de passe</button></form></details></article>`;
+          return `<article class="cloud-employee-card"><div class="cloud-employee-details"><strong>${escapeHtml(access.username)}</strong><span>${escapeHtml(access.shop_name||cloudActiveShop.name)} · Employé</span></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-employee="${escapeHtml(access.username)}">Copier l’identifiant</button><button class="btn btn-sm btn-danger" type="button" data-revoke-employee-access="${accessId}">Révoquer</button></div><details class="cloud-employee-reset"><summary>Réinitialiser le mot de passe</summary><p class="cloud-employee-reset-note">Le mot de passe actuel n’est pas récupérable. Enregistrer un nouveau mot de passe déconnectera l’employé de sa boutique.</p><form class="cloud-employee-reset-form" data-reset-employee-access="${accessId}"><div><label class="field-label" for="${newPasswordId}">Nouveau mot de passe</label><div class="password-field"><input class="field" id="${newPasswordId}" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${newPasswordId}" aria-label="Afficher le nouveau mot de passe" aria-pressed="false">Afficher</button></div></div><div><label class="field-label" for="${confirmPasswordId}">Confirmer le mot de passe</label><div class="password-field"><input class="field" id="${confirmPasswordId}" name="confirm_password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-employee-password="${confirmPasswordId}" aria-label="Afficher la confirmation du mot de passe" aria-pressed="false">Afficher</button></div></div><button class="btn btn-sm btn-primary" type="submit">Enregistrer le nouveau mot de passe</button></form></details></article>`;
         }).join("")}</div>`;
       }
-      return `${pageHead("Équipe / Accès","Créez un accès individuel pour chaque employé.")}<section class="card cloud-team-card"><section class="cloud-access-create-section"><h2>Créer un accès employé</h2><p class="cloud-muted">Chaque code est affecté à « ${escapeHtml(cloudActiveShop.name)} » : l’employé travaille uniquement dans cette boutique.</p><p class="cloud-access-quota">${escapeHtml(employeeQuota)}</p><form class="cloud-access-form" id="cloud-employee-access-form"><label class="field-label" for="cloud-access-username">Nom d’utilisateur</label><input class="field" id="cloud-access-username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" placeholder="Ex. vendeur-calavi"><label class="field-label" for="cloud-access-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-access-password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="new-password" placeholder="10 à 128 caractères"><button class="password-toggle" id="cloud-access-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div><button class="btn btn-primary" type="submit" ${employeeLimitReached?"disabled":""}>${employeeLimitReached?"Limite de codes atteinte":"Créer l’accès"}</button></form></section><section class="cloud-employee-accesses"><h2>Accès employés</h2>${createdCredential?`<aside class="cloud-created-employee" role="status"><div><strong>Accès créé</strong><p>Copiez ces informations maintenant. Le mot de passe ne sera plus affiché après avoir quitté cet écran.</p></div><div class="cloud-created-employee-fields"><div><span>Identifiant</span><code>${escapeHtml(createdCredential.username)}</code></div><div><span>Mot de passe</span><code>${escapeHtml(createdCredential.password)}</code></div></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.username)}">Copier l’identifiant</button><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.password)}">Copier le mot de passe</button><button class="btn btn-sm" type="button" data-dismiss-created-credential>Masquer</button></div></aside>`:""}${accessList}</section></section>`;
+      return `${pageHead("Équipe / Accès","Créez un accès individuel pour chaque employé.")}<section class="card cloud-team-card"><section class="cloud-access-create-section"><h2>Créer un accès employé</h2><p class="cloud-muted">Cet accès est réservé à la boutique active « ${escapeHtml(cloudActiveShop.name)} ».</p><p class="cloud-access-quota">${escapeHtml(employeeQuota)}</p><form class="cloud-access-form" id="cloud-employee-access-form"><label class="field-label" for="cloud-access-username">Nom d’utilisateur</label><input class="field" id="cloud-access-username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" placeholder="Ex. vendeur-calavi"><label class="field-label" for="cloud-access-password">Mot de passe</label><div class="password-field"><input class="field" id="cloud-access-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password" placeholder="Minimum 8 caractères"><button class="password-toggle" id="cloud-access-password-toggle" type="button" aria-label="Afficher le mot de passe" aria-pressed="false">Afficher</button></div><div class="password-generate-row"><button class="password-generate" id="cloud-access-password-generate" type="button">Générer un mot de passe</button></div><button class="btn btn-primary" type="submit" ${employeeLimitReached?"disabled":""}>${employeeLimitReached?"Limite d’accès atteinte":"Créer l’accès"}</button></form></section><section class="cloud-employee-accesses"><h2>Accès employés</h2>${createdCredential?`<aside class="cloud-created-employee" role="status"><div><strong>Accès créé</strong><p>Copiez ces informations maintenant. Le mot de passe ne sera plus affiché après avoir quitté cet écran.</p></div><div class="cloud-created-employee-fields"><div><span>Identifiant</span><code>${escapeHtml(createdCredential.username)}</code></div><div><span>Mot de passe</span><code>${escapeHtml(createdCredential.password)}</code></div></div><div class="cloud-employee-actions"><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.username)}">Copier l’identifiant</button><button class="btn btn-sm" type="button" data-copy-created-credential="${escapeHtml(createdCredential.password)}">Copier le mot de passe</button><button class="btn btn-sm" type="button" data-dismiss-created-credential>Masquer</button></div></aside>`:""}${accessList}</section></section>`;
     }
     const navItems=[["dashboard","Tableau de bord","grid"],["pos","Caisse / Nouvelle vente","cart"],["products","Produits","box"],["purchases","Achats & fournisseurs","truck"],["cash","Gestion de caisse","cash"],["reports","Clients & rapports","chart"],["team","Équipe / Accès","users"]];
     function layout(){
@@ -1702,12 +1734,13 @@
       const shopControl=`<button class="shop-switch" id="shop-switch" ${cloudEmployee?"disabled":""}><span><span class="shop-dot"></span><strong style="font-size:11px">${escapeHtml(currentShop.name)}</strong><small style="display:block;margin:4px 0 0 16px;color:#969790;font-size:10px">${escapeHtml(currentShop.sector)}</small></span>${cloudEmployee?"":'<span style="color:#aaa">⌄</span>'}</button>`;
       const roleControl=cloudActiveShop?"":`<div class="role-wrap"><div class="role-label">Mode d’accès</div><select class="role-select" id="role-select"><option value="owner" ${isOwner()?"selected":""}>Patron · accès complet</option><option value="seller" ${!isOwner()?"selected":""}>Vendeur · caisse seulement</option></select></div>`;
       const signOutButton=cloudActiveShop?'<button class="btn btn-sm" id="app-signout" type="button">Se déconnecter</button>':"";
-      return `<div class="app-shell"><aside class="sidebar" id="sidebar">
+      return `<div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-scroll">
         <button class="brand brand-home" id="brand-home" type="button" aria-label="${cloudActiveShop?"Actualiser le tableau de bord":"Retour à l’accueil Stokmo"}"><span class="brand-mark">S.</span><span><span class="brand-name" style="display:block">Stokmo</span><span class="brand-caption">La boutique, bien tenue.</span></span></button>
-        ${shopControl}${cloudActiveShop&&isOwner()?'<button class="cloud-sidebar-link" id="cloud-shop-list">Mes boutiques</button><button class="cloud-sidebar-link" id="cloud-subscription-manage">Offre & abonnement</button>':""}
-        <div class="nav-label">Votre boutique</div><nav class="nav">${visibleNav.map(([id,label,ico])=>`<button class="nav-item ${view===id?"active":""}" data-view="${id}">${icon(ico)}<span>${label}</span></button>`).join("")}</nav>
+        ${shopControl}${cloudActiveShop&&isOwner()?`<button class="nav-item cloud-shop-list-link" id="cloud-shop-list">${icon("grid")}<span>Mes boutiques</span></button>`:""}
+        <div class="nav-section"><div class="nav-label">Votre boutique</div><nav class="nav">${visibleNav.map(([id,label,ico])=>`<button class="nav-item ${view===id?"active":""}" data-view="${id}">${icon(ico)}<span>${label}</span></button>`).join("")}</nav></div>
+        ${cloudActiveShop&&isOwner()?'<button class="cloud-subscription-card" id="cloud-subscription-manage" type="button"><span class="cloud-subscription-copy"><strong>Offre &amp; abonnement</strong><small>Formule, échéance et paiements</small></span><span class="cloud-subscription-arrow" aria-hidden="true">→</span></button>':""}
         <div class="sidebar-bottom">${cloudActiveShop?"":'<button class="site-link sidebar-site-link" id="site-home">← Retour au site principal</button>'}<div class="side-note">Les ventes du jour et le stock sont à portée de main.</div><nav class="sidebar-legal-links" aria-label="Informations légales"><a href="#conditions-utilisation" data-legal="terms">Conditions d’utilisation</a><a href="#politique-confidentialite" data-legal="privacy">Confidentialité</a></nav>${roleControl}</div>
-      </aside><main class="main"><header class="topbar"><div style="display:flex;align-items:center;gap:12px"><button class="mobile-menu" id="mobile-menu" aria-label="Ouvrir le menu">☰</button><div class="crumb">${escapeHtml(currentShop.name)} <span style="padding:0 5px;color:#c3c1ba">/</span> <strong>${navItems.find(n=>n[0]===view)?.[1]||"Tableau de bord"}</strong></div></div><div class="top-right"><span class="today">${new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</span>${signOutButton}<div class="avatar" title="${escapeHtml(user().name)}">${escapeHtml((user().name||"S").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase())}</div></div></header><div class="content" id="view"></div></main></div>`;
+      </div></aside><main class="main"><header class="topbar"><div style="display:flex;align-items:center;gap:12px"><button class="mobile-menu" id="mobile-menu" aria-label="Ouvrir le menu">☰</button><div class="crumb">${escapeHtml(currentShop.name)} <span style="padding:0 5px;color:#c3c1ba">/</span> <strong>${navItems.find(n=>n[0]===view)?.[1]||"Tableau de bord"}</strong></div></div><div class="top-right"><span class="today">${new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</span>${signOutButton}<div class="avatar" title="${escapeHtml(user().name)}">${escapeHtml((user().name||"S").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase())}</div></div></header><div class="content" id="view"></div></main></div>`;
     }
     function pageHead(title,sub,action=""){return `<div class="page-head"><div><div class="eyebrow">${new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</div><h1 class="page-title">${title}</h1><p class="page-subtitle">${sub}</p></div>${action}</div>`}
     function daySales(){const key=todayISO();return sales().filter(s=>dateKey(s.date)===key)}
@@ -2088,6 +2121,19 @@
         passwordToggle.setAttribute("aria-label",show?"Masquer le mot de passe":"Afficher le mot de passe");
         passwordToggle.setAttribute("aria-pressed",String(show));
       };
+      const generatePasswordButton=document.getElementById("cloud-access-password-generate");
+      if(generatePasswordButton)generatePasswordButton.onclick=()=>{
+        if(!window.crypto?.getRandomValues){toast("La génération sécurisée n’est pas disponible dans ce navigateur.");return}
+        const input=document.getElementById("cloud-access-password");
+        input.value=generateEmployeePassword();
+        input.setCustomValidity("");
+        input.focus();
+      };
+      const createPasswordInput=document.getElementById("cloud-access-password");
+      if(createPasswordInput)createPasswordInput.addEventListener("input",()=>{
+        const value=createPasswordInput.value;
+        createPasswordInput.setCustomValidity(value&&value.length<8?"Le mot de passe doit contenir au moins 8 caractères.":"");
+      });
       document.querySelectorAll("[data-revoke-employee-access]").forEach(button=>button.onclick=async()=>{
         if(cloudLoading||!confirm("Révoquer cet accès employé ? Les sessions associées ne pourront plus utiliser la boutique."))return;
         const shopId=cloudActiveShop.id,accessId=button.dataset.revokeEmployeeAccess;
@@ -2107,6 +2153,10 @@
         e.preventDefault();if(cloudLoading)return;
         if(currentCloudShopReadOnly()){toast("Réactivez votre formule pour gérer les accès employés.");return}
         const values=new FormData(form),username=String(values.get("username")).trim().toLowerCase(),password=String(values.get("password")),shopId=cloudActiveShop.id;
+        const passwordInput=form.elements.namedItem("password");
+        const passwordError=password.length<8?"Le mot de passe doit contenir au moins 8 caractères.":password.length>128?"Le mot de passe ne peut pas dépasser 128 caractères.":"";
+        passwordInput.setCustomValidity(passwordError);
+        if(passwordError){passwordInput.reportValidity();return}
         const button=form.querySelector('button[type="submit"]');
         try{
           let accessId="";
